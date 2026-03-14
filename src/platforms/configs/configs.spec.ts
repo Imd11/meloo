@@ -1,0 +1,31 @@
+import { describe, it, expect } from 'vitest';
+import { allPlatformConfigs } from './index';
+
+describe('platform configs', () => {
+  it('has 24 platforms registered', () => {
+    expect(allPlatformConfigs).toHaveLength(24);
+  });
+
+  it('all configs have unique ids', () => {
+    const ids = allPlatformConfigs.map((c) => c.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it.each(allPlatformConfigs)('$id has required fields', (config) => {
+    expect(config.id).toBeTruthy();
+    expect(config.name).toBeTruthy();
+    expect(config.publishUrl).toMatch(/^https?:\/\//);
+    expect(config.contentTypes.length).toBeGreaterThan(0);
+    expect(config.selectors.contentArea).toBeTruthy();
+    expect(config.selectors.submitButton).toBeTruthy();
+    expect(config.limits.textLength).toBeGreaterThan(0);
+    expect(config.steps.length).toBeGreaterThan(0);
+  });
+
+  it('article platforms require titleInput', () => {
+    const articles = allPlatformConfigs.filter((c) => c.contentTypes.includes('article'));
+    articles.forEach((c) => {
+      expect(c.selectors.titleInput).toBeTruthy();
+    });
+  });
+});
