@@ -5,6 +5,7 @@ import { ContentEditor } from './components/ContentEditor';
 import { PlatformGrid } from './components/PlatformGrid';
 import { SyncStatus } from './components/SyncStatus';
 import { useSyncState } from './hooks/useSyncState';
+import { useDraftAutoSave, useDraftRestore, clearDraft } from './hooks/useDraft';
 
 export const App: React.FC = () => {
   const [contentType, setContentType] = useState<ContentType>('post');
@@ -14,6 +15,24 @@ export const App: React.FC = () => {
   const [audioDataUrl, setAudioDataUrl] = useState<string | undefined>();
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [autoPublish, setAutoPublish] = useState(false);
+
+  useDraftAutoSave({
+    contentType,
+    title,
+    content,
+    imageDataUrls,
+    audioDataUrl,
+    selectedPlatformIds: selectedPlatforms,
+  });
+
+  useDraftRestore({
+    setContentType,
+    setTitle,
+    setContent,
+    setImageDataUrls,
+    setAudioDataUrl,
+    setSelectedPlatforms,
+  });
 
   const { syncing, statuses, startSync } = useSyncState();
 
@@ -28,6 +47,7 @@ export const App: React.FC = () => {
       platformIds: selectedPlatforms,
       autoPublish,
     });
+    void clearDraft();
   };
 
   return (
