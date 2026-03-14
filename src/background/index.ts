@@ -1,3 +1,6 @@
+import { initPlatforms } from '@/platforms/init';
+initPlatforms();
+
 import type { PopupToBackgroundMessage } from '@/shared/messages';
 import { startSync, cancelSync, getTracker } from './syncOrchestrator';
 
