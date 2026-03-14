@@ -15,6 +15,8 @@ describe('platform configs', () => {
     expect(config.id).toBeTruthy();
     expect(config.name).toBeTruthy();
     expect(config.publishUrl).toMatch(/^https?:\/\//);
+    expect(config.cookieDomain).toBeTruthy();
+    expect(config.cookieDomain.startsWith('.')).toBe(true);
     expect(config.contentTypes.length).toBeGreaterThan(0);
     expect(config.selectors.contentArea).toBeTruthy();
     expect(config.selectors.submitButton).toBeTruthy();

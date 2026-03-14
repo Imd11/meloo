@@ -40,6 +40,7 @@ export interface PlatformConfig {
   readonly name: string;
   readonly icon: string;
   readonly publishUrl: string;
+  readonly cookieDomain: string;
   readonly contentTypes: readonly ContentType[];
   readonly selectors: PlatformSelectors;
   readonly limits: PlatformLimits;

@@ -5,6 +5,7 @@ export const dedaoConfig: PlatformConfig = {
   name: '得到',
   icon: 'dedao.png',
   publishUrl: 'https://www.dedao.cn/',
+  cookieDomain: '.dedao.cn',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'input[class*="title-input"]',

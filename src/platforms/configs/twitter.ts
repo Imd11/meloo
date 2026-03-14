@@ -5,6 +5,7 @@ export const twitterConfig: PlatformConfig = {
   name: 'X (Twitter)',
   icon: 'twitter.png',
   publishUrl: 'https://x.com/compose/post',
+  cookieDomain: '.x.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[data-testid="tweetTextarea_0"][role="textbox"]',

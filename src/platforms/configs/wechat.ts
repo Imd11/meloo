@@ -5,6 +5,7 @@ export const wechatConfig: PlatformConfig = {
   name: '微信公众号',
   icon: 'wechat.png',
   publishUrl: 'https://mp.weixin.qq.com/cgi-bin/appmsg?action=edit&type=77',
+  cookieDomain: '.qq.com',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'input#title',

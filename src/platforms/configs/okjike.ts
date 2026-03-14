@@ -5,6 +5,7 @@ export const okjikeConfig: PlatformConfig = {
   name: '即刻',
   icon: 'okjike.png',
   publishUrl: 'https://web.okjike.com/',
+  cookieDomain: '.okjike.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="editor"] textarea',

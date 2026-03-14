@@ -5,6 +5,7 @@ export const xiaoheiheConfig: PlatformConfig = {
   name: '小黑盒',
   icon: 'xiaoheihe.png',
   publishUrl: 'https://www.xiaoheihe.cn/',
+  cookieDomain: '.xiaoheihe.cn',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="post-editor"] textarea',

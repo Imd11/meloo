@@ -5,6 +5,7 @@ export const juejinArticleConfig: PlatformConfig = {
   name: '掘金文章',
   icon: 'juejin-article.png',
   publishUrl: 'https://juejin.cn/editor/drafts/new',
+  cookieDomain: '.juejin.cn',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'input[class*="article-title-input"]',

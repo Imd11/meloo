@@ -5,6 +5,7 @@ export const doubanConfig: PlatformConfig = {
   name: '豆瓣',
   icon: 'douban.png',
   publishUrl: 'https://www.douban.com/',
+  cookieDomain: '.douban.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'textarea#isay-cont',

@@ -5,6 +5,7 @@ export const threadsConfig: PlatformConfig = {
   name: 'Threads',
   icon: 'threads.png',
   publishUrl: 'https://www.threads.net/',
+  cookieDomain: '.threads.net',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[contenteditable="true"][role="textbox"]',

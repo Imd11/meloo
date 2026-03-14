@@ -5,6 +5,7 @@ export const xiaohongshuConfig: PlatformConfig = {
   name: '小红书',
   icon: 'xiaohongshu.png',
   publishUrl: 'https://creator.xiaohongshu.com/publish/publish',
+  cookieDomain: '.xiaohongshu.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="contentEditor"] div[contenteditable="true"]',

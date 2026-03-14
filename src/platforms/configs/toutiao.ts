@@ -5,6 +5,7 @@ export const toutiaoConfig: PlatformConfig = {
   name: '微头条',
   icon: 'toutiao.png',
   publishUrl: 'https://mp.toutiao.com/profile_v4/weitoutiao/publish',
+  cookieDomain: '.toutiao.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="editor"] div[contenteditable="true"]',

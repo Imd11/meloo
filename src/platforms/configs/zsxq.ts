@@ -5,6 +5,7 @@ export const zsxqConfig: PlatformConfig = {
   name: '知识星球',
   icon: 'zsxq.png',
   publishUrl: 'https://wx.zsxq.com/',
+  cookieDomain: '.zsxq.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="ql-editor"][contenteditable="true"]',

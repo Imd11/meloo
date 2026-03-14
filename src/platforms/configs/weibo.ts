@@ -5,6 +5,7 @@ export const weiboConfig: PlatformConfig = {
   name: '微博',
   icon: 'weibo.png',
   publishUrl: 'https://weibo.com/',
+  cookieDomain: '.weibo.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'textarea[class*="Form_input"]',

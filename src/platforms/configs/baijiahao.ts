@@ -5,6 +5,7 @@ export const baijiahaoConfig: PlatformConfig = {
   name: '百家号',
   icon: 'baijiahao.png',
   publishUrl: 'https://baijiahao.baidu.com/builder/rc/edit',
+  cookieDomain: '.baidu.com',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'input[class*="article-title-input"]',

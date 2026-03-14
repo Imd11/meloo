@@ -5,6 +5,7 @@ export const instagramConfig: PlatformConfig = {
   name: 'Instagram',
   icon: 'instagram.png',
   publishUrl: 'https://www.instagram.com/',
+  cookieDomain: '.instagram.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'textarea[aria-label="Write a caption..."]',

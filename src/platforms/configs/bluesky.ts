@@ -5,6 +5,7 @@ export const blueskyConfig: PlatformConfig = {
   name: 'Bluesky',
   icon: 'bluesky.png',
   publishUrl: 'https://bsky.app/',
+  cookieDomain: '.bsky.app',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="ComposePost"] div[contenteditable="true"]',

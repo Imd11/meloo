@@ -5,6 +5,7 @@ export const facebookConfig: PlatformConfig = {
   name: 'Facebook',
   icon: 'facebook.png',
   publishUrl: 'https://www.facebook.com/',
+  cookieDomain: '.facebook.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[role="textbox"][contenteditable="true"]',

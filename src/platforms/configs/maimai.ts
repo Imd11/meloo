@@ -5,6 +5,7 @@ export const maimaiConfig: PlatformConfig = {
   name: '脉脉',
   icon: 'maimai.png',
   publishUrl: 'https://maimai.cn/',
+  cookieDomain: '.maimai.cn',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'textarea[class*="post-editor"]',

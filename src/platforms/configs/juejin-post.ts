@@ -5,6 +5,7 @@ export const juejinPostConfig: PlatformConfig = {
   name: '掘金沸点',
   icon: 'juejin-post.png',
   publishUrl: 'https://juejin.cn/pins',
+  cookieDomain: '.juejin.cn',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="pin-editor"] textarea',

@@ -5,6 +5,7 @@ export const zhihuConfig: PlatformConfig = {
   name: '知乎',
   icon: 'zhihu.png',
   publishUrl: 'https://zhuanlan.zhihu.com/write',
+  cookieDomain: '.zhihu.com',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'textarea[placeholder*="请输入标题"]',

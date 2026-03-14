@@ -7,6 +7,7 @@ const mockConfig: PlatformConfig = {
   name: 'Test Platform',
   icon: 'test.png',
   publishUrl: 'https://test.com/publish',
+  cookieDomain: '.test.com',
   contentTypes: ['post'],
   selectors: { contentArea: '#content', submitButton: '#submit' },
   limits: { textLength: 280 },

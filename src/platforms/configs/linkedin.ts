@@ -5,6 +5,7 @@ export const linkedinConfig: PlatformConfig = {
   name: 'LinkedIn',
   icon: 'linkedin.png',
   publishUrl: 'https://www.linkedin.com/feed/',
+  cookieDomain: '.linkedin.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[data-test-id="editor-container"] div[contenteditable="true"]',

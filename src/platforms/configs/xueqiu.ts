@@ -5,6 +5,7 @@ export const xueqiuConfig: PlatformConfig = {
   name: '雪球',
   icon: 'xueqiu.png',
   publishUrl: 'https://xueqiu.com/',
+  cookieDomain: '.xueqiu.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[class*="editor__content"] div[contenteditable="true"]',

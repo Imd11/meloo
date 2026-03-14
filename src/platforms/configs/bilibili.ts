@@ -5,6 +5,7 @@ export const bilibiliConfig: PlatformConfig = {
   name: 'B站专栏',
   icon: 'bilibili.png',
   publishUrl: 'https://member.bilibili.com/platform/upload/text/edit',
+  cookieDomain: '.bilibili.com',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'input[class*="article-title"][placeholder*="标题"]',

@@ -5,6 +5,7 @@ export const redditConfig: PlatformConfig = {
   name: 'Reddit',
   icon: 'reddit.png',
   publishUrl: 'https://www.reddit.com/submit',
+  cookieDomain: '.reddit.com',
   contentTypes: ['post'],
   selectors: {
     contentArea: 'div[slot="rte"] div[contenteditable="true"]',

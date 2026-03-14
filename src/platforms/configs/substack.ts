@@ -5,6 +5,7 @@ export const substackConfig: PlatformConfig = {
   name: 'Substack',
   icon: 'substack.png',
   publishUrl: 'https://substack.com/publish/post',
+  cookieDomain: '.substack.com',
   contentTypes: ['article'],
   selectors: {
     titleInput: 'div[class*="post-title"] textarea',
