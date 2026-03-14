@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import type { ContentType } from '@/shared/types';
 import { TabSwitcher } from './components/TabSwitcher';
 import { ContentEditor } from './components/ContentEditor';
+import { PlatformGrid } from './components/PlatformGrid';
+import { SyncStatus } from './components/SyncStatus';
+import { useSyncState } from './hooks/useSyncState';
 
 export const App: React.FC = () => {
   const [contentType, setContentType] = useState<ContentType>('post');
@@ -11,6 +14,21 @@ export const App: React.FC = () => {
   const [audioDataUrl, setAudioDataUrl] = useState<string | undefined>();
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [autoPublish, setAutoPublish] = useState(false);
+
+  const { syncing, statuses, startSync } = useSyncState();
+
+  const handleSync = () => {
+    startSync({
+      id: crypto.randomUUID(),
+      contentType,
+      title: title || undefined,
+      content,
+      imageDataUrls,
+      audioDataUrl,
+      platformIds: selectedPlatforms,
+      autoPublish,
+    });
+  };
 
   return (
     <div className="flex flex-col h-full bg-white">
@@ -33,10 +51,13 @@ export const App: React.FC = () => {
           onAudioChange={setAudioDataUrl}
         />
 
-        {/* PlatformGrid and SyncStatus will be added in later tasks */}
-        <div className="text-xs text-gray-400 text-center py-4">
-          平台选择区域（待添加）
-        </div>
+        <PlatformGrid
+          contentType={contentType}
+          selected={selectedPlatforms}
+          onChange={setSelectedPlatforms}
+        />
+
+        {syncing && <SyncStatus statuses={statuses} />}
       </div>
 
       <footer className="px-4 py-3 border-t border-gray-100 flex items-center justify-between">
@@ -50,12 +71,13 @@ export const App: React.FC = () => {
           开启直接发布
         </label>
         <button
-          disabled={selectedPlatforms.length === 0 || !content.trim()}
+          onClick={handleSync}
+          disabled={syncing || selectedPlatforms.length === 0 || !content.trim()}
           className="px-5 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg
                      hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed
                      transition-colors"
         >
-          开始同步
+          {syncing ? '同步中...' : '开始同步'}
         </button>
       </footer>
     </div>
