@@ -15,4 +15,9 @@ export const redditConfig: PlatformConfig = {
   limits: { textLength: 40000 },
   steps: ['fillContent', 'submit'],
   waitCondition: { selector: 'div[slot="rte"]', timeoutMs: 10000 },
+  targetSelection: {
+    required: true,
+    placeholder: '请选择 subreddit',
+    fetchKey: 'reddit',
+  },
 };

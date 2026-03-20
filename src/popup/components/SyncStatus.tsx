@@ -7,62 +7,79 @@ interface SyncStatusProps {
 }
 
 const STATE_LABELS: Record<PlatformSyncStatus['state'], string> = {
-  pending: '等待中',
-  checking: '检查中...',
-  publishing: '发布中...',
-  success: '成功',
-  failed: '失败',
-  skipped: '跳过',
+  pending: '等待中', checking: '检查中', publishing: '发布中',
+  success: '成功', failed: '失败', skipped: '跳过',
 };
 
 const STATE_COLORS: Record<PlatformSyncStatus['state'], string> = {
-  pending: 'text-gray-400',
-  checking: 'text-blue-500',
-  publishing: 'text-blue-500',
-  success: 'text-green-600',
-  failed: 'text-red-600',
-  skipped: 'text-yellow-600',
+  pending:    'var(--c-fg-subtle)',
+  checking:   'var(--c-link)',
+  publishing: 'var(--c-link)',
+  success:    'var(--c-accent-fg)',
+  failed:     'var(--c-danger)',
+  skipped:    'var(--c-warning)',
 };
 
 export const SyncStatus: React.FC<SyncStatusProps> = ({ statuses }) => {
   const entries = Array.from(statuses.entries());
   const total = entries.length;
-  const done = entries.filter(
-    ([, s]) => s.state === 'success' || s.state === 'failed' || s.state === 'skipped'
+  const done = entries.filter(([, s]) =>
+    s.state === 'success' || s.state === 'failed' || s.state === 'skipped'
   ).length;
+  const pct = total > 0 ? (done / total) * 100 : 0;
 
   return (
-    <div className="border border-gray-200 rounded-lg p-3 space-y-2">
-      <div className="flex items-center justify-between text-sm">
-        <span className="font-medium text-gray-700">同步进度</span>
-        <span className="text-gray-500">{done}/{total}</span>
+    <div style={{
+      background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+      borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10,
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-fg-muted)' }}>同步进度</span>
+        <span style={{ fontSize: 12, color: 'var(--c-fg)', fontVariantNumeric: 'tabular-nums' }}>
+          {done}/{total}
+        </span>
       </div>
 
-      <div className="w-full bg-gray-200 rounded-full h-1.5">
-        <div
-          className="bg-indigo-600 h-1.5 rounded-full transition-all"
-          style={{ width: `${total > 0 ? (done / total) * 100 : 0}%` }}
-        />
+      <div style={{
+        width: '100%', height: 4, borderRadius: 2,
+        background: 'var(--c-elevated)', overflow: 'hidden',
+      }}>
+        <div style={{
+          height: '100%', borderRadius: 2,
+          background: 'linear-gradient(90deg, var(--c-accent), var(--c-accent-fg))',
+          width: `${pct}%`, transition: 'width .5s ease',
+        }} />
       </div>
 
-      <div className="max-h-40 overflow-y-auto space-y-1">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
         {entries.map(([platformId, status]) => {
-          const config = allPlatformConfigs.find((c) => c.id === platformId);
-          const name = config?.name ?? platformId;
+          const name = allPlatformConfigs.find((c) => c.id === platformId)?.name ?? platformId;
+          const color = STATE_COLORS[status.state];
+          const isActive = status.state === 'checking' || status.state === 'publishing';
           return (
-            <div key={platformId} className="flex items-center justify-between text-xs">
-              <span className="text-gray-700">{name}</span>
-              <span className={STATE_COLORS[status.state]}>
-                {STATE_LABELS[status.state]}
-                {status.state === 'failed' && 'error' in status && (
-                  <span className="ml-1 text-gray-400">({status.error})</span>
+            <div key={platformId} style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12,
+            }}>
+              <span style={{ color: 'var(--c-fg-muted)' }}>{name}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {isActive && (
+                  <span style={{
+                    width: 5, height: 5, borderRadius: '50%',
+                    background: color, animation: 'pulse 1s infinite',
+                  }} />
                 )}
-                {status.state === 'skipped' && 'reason' in status && (
-                  <span className="ml-1 text-gray-400">
-                    ({status.reason === 'not_logged_in' ? '未登录' : '不支持'})
-                  </span>
-                )}
-              </span>
+                <span style={{ color }}>
+                  {STATE_LABELS[status.state]}
+                  {status.state === 'failed' && 'error' in status && (
+                    <span style={{ marginLeft: 4, color: 'var(--c-fg-subtle)' }}>({status.error})</span>
+                  )}
+                  {status.state === 'skipped' && 'reason' in status && (
+                    <span style={{ marginLeft: 4, color: 'var(--c-fg-subtle)' }}>
+                      ({status.reason === 'not_logged_in' ? '未登录' : '不支持'})
+                    </span>
+                  )}
+                </span>
+              </div>
             </div>
           );
         })}

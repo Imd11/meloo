@@ -1,0 +1,273 @@
+/* ── Markdown preview (GitHub-style, ported from markdance) ── */
+
+.cs-md {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Lato, Roboto,
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--c-fg);
+  word-break: break-word;
+  padding: 14px 18px 18px;
+  min-height: 280px;
+  overflow-y: auto;
+}
+
+/* ── Headings ── */
+.cs-md h1,
+.cs-md h2,
+.cs-md h3,
+.cs-md h4,
+.cs-md h5,
+.cs-md h6 {
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 1.2em 0 0.5em;
+  padding: 0;
+  color: var(--c-fg);
+}
+
+.cs-md h1 {
+  font-size: 1.9em;
+  border-bottom: 1px solid var(--c-border);
+  padding-bottom: 0.3em;
+  margin-top: 0.8em;
+}
+
+.cs-md h2 {
+  font-size: 1.5em;
+  border-bottom: 1px solid var(--c-border);
+  padding-bottom: 0.3em;
+}
+
+.cs-md h3 { font-size: 1.25em; }
+.cs-md h4 { font-size: 1.1em; }
+.cs-md h5 { font-size: 0.95em; }
+
+.cs-md h6 {
+  font-size: 0.875em;
+  color: var(--c-fg-muted);
+}
+
+/* ── Paragraphs & spacing ── */
+.cs-md p {
+  margin: 0 0 0.9em;
+}
+
+/* ── Links ── */
+.cs-md a {
+  color: var(--c-link);
+  text-decoration: none;
+}
+
+.cs-md a:hover {
+  text-decoration: underline;
+}
+
+/* ── Inline code ── */
+.cs-md code {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
+  font-size: 0.875em;
+  padding: 0.18em 0.45em;
+  border-radius: 4px;
+  background-color: var(--c-elevated);
+  color: var(--c-fg);
+  border: 1px solid var(--c-border-subtle);
+}
+
+/* ── Code blocks ── */
+.cs-md pre {
+  padding: 16px;
+  background-color: var(--c-elevated);
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0.8em 0 1em;
+  line-height: 1.55;
+}
+
+.cs-md pre code {
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 0.85em;
+  color: inherit;
+  white-space: pre;
+}
+
+/* ── Blockquote ── */
+.cs-md blockquote {
+  margin: 0.8em 0 1em;
+  padding: 0.4em 1em;
+  color: var(--c-fg-muted);
+  border-left: 3px solid var(--c-border);
+  background: var(--c-elevated);
+  border-radius: 0 4px 4px 0;
+}
+
+.cs-md blockquote p { margin: 0; }
+
+/* ── Lists ── */
+/*
+ * Tailwind Preflight resets: ol, ul { list-style: none; margin: 0; padding: 0 }
+ * We must explicitly restore list-style-type here, or bullets/numbers vanish.
+ */
+.cs-md ul,
+.cs-md ol {
+  margin: 0.5em 0 0.9em;
+  padding-left: 2em;
+}
+
+/* Restore bullet markers (Tailwind Preflight zeroes these out) */
+.cs-md ul              { list-style-type: disc; }
+.cs-md ul ul           { list-style-type: circle; }
+.cs-md ul ul ul        { list-style-type: square; }
+.cs-md ol              { list-style-type: decimal; }
+
+.cs-md li {
+  margin: 0.25em 0;
+}
+
+.cs-md li > ul,
+.cs-md li > ol {
+  margin: 0.2em 0;
+}
+
+/* Suppress paragraph margin inside list items (loose lists) */
+.cs-md li > p {
+  margin-bottom: 0.3em;
+}
+.cs-md li > p:last-child {
+  margin-bottom: 0;
+}
+
+/* Task list: hide the bullet on items that contain a checkbox */
+.cs-md li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.3em;
+}
+
+/* Task list checkbox */
+.cs-md input[type="checkbox"] {
+  margin-right: 0.45em;
+  vertical-align: middle;
+  cursor: default;
+}
+
+/* ── Tables ── */
+.cs-md table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.8em 0 1em;
+  font-size: 0.9em;
+  overflow-x: auto;
+  display: block;
+}
+
+.cs-md th,
+.cs-md td {
+  border: 1px solid var(--c-border);
+  padding: 6px 13px;
+  text-align: left;
+}
+
+.cs-md th {
+  font-weight: 600;
+  background: var(--c-elevated);
+}
+
+.cs-md tr:nth-child(2n) td {
+  background: var(--c-canvas);
+}
+
+/* ── Horizontal rule ── */
+.cs-md hr {
+  border: none;
+  border-top: 1px solid var(--c-border);
+  margin: 1.5em 0;
+}
+
+/* ── Images ── */
+.cs-md img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  display: block;
+  margin: 0.8em auto;
+}
+
+/* ── Strong / em ── */
+.cs-md strong { font-weight: 700; }
+.cs-md em { font-style: italic; }
+.cs-md del { text-decoration: line-through; color: var(--c-fg-muted); }
+
+/* ── First child no top margin ── */
+.cs-md > *:first-child { margin-top: 0; }
+.cs-md > *:last-child { margin-bottom: 0; }
+
+/* ── Prism theme overrides (adapt to dark/light) ── */
+
+/* Light */
+.cs-md .token.comment,
+.cs-md .token.prolog,
+.cs-md .token.doctype,
+.cs-md .token.cdata      { color: #6a737d; }
+
+.cs-md .token.punctuation { color: var(--c-fg-muted); }
+
+.cs-md .token.property,
+.cs-md .token.tag,
+.cs-md .token.boolean,
+.cs-md .token.number,
+.cs-md .token.constant,
+.cs-md .token.symbol      { color: #005cc5; }
+
+.cs-md .token.selector,
+.cs-md .token.attr-name,
+.cs-md .token.string,
+.cs-md .token.char,
+.cs-md .token.builtin     { color: #032f62; }
+
+.cs-md .token.operator,
+.cs-md .token.entity,
+.cs-md .token.url         { color: #d73a49; }
+
+.cs-md .token.atrule,
+.cs-md .token.attr-value,
+.cs-md .token.keyword     { color: #d73a49; }
+
+.cs-md .token.function    { color: #6f42c1; }
+.cs-md .token.regex,
+.cs-md .token.important   { color: #e36209; }
+.cs-md .token.variable    { color: #e36209; }
+
+/* Dark theme overrides */
+[data-theme="dark"] .cs-md .token.comment,
+[data-theme="dark"] .cs-md .token.prolog,
+[data-theme="dark"] .cs-md .token.doctype,
+[data-theme="dark"] .cs-md .token.cdata      { color: #8b949e; }
+
+[data-theme="dark"] .cs-md .token.property,
+[data-theme="dark"] .cs-md .token.tag,
+[data-theme="dark"] .cs-md .token.boolean,
+[data-theme="dark"] .cs-md .token.number,
+[data-theme="dark"] .cs-md .token.constant,
+[data-theme="dark"] .cs-md .token.symbol      { color: #79c0ff; }
+
+[data-theme="dark"] .cs-md .token.selector,
+[data-theme="dark"] .cs-md .token.attr-name,
+[data-theme="dark"] .cs-md .token.string,
+[data-theme="dark"] .cs-md .token.char,
+[data-theme="dark"] .cs-md .token.builtin     { color: #a5d6ff; }
+
+[data-theme="dark"] .cs-md .token.operator,
+[data-theme="dark"] .cs-md .token.entity,
+[data-theme="dark"] .cs-md .token.url,
+[data-theme="dark"] .cs-md .token.atrule,
+[data-theme="dark"] .cs-md .token.attr-value,
+[data-theme="dark"] .cs-md .token.keyword     { color: #ff7b72; }
+
+[data-theme="dark"] .cs-md .token.function    { color: #d2a8ff; }
+
+[data-theme="dark"] .cs-md .token.regex,
+[data-theme="dark"] .cs-md .token.important,
+[data-theme="dark"] .cs-md .token.variable    { color: #ffa657; }

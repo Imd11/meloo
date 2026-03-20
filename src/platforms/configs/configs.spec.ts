@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { allPlatformConfigs } from './index';
 
 describe('platform configs', () => {
-  it('has 24 platforms registered', () => {
-    expect(allPlatformConfigs).toHaveLength(24);
+  it('has 57 platforms registered', () => {
+    expect(allPlatformConfigs).toHaveLength(57);
   });
 
   it('all configs have unique ids', () => {

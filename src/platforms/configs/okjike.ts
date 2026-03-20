@@ -8,12 +8,16 @@ export const okjikeConfig: PlatformConfig = {
   cookieDomain: '.okjike.com',
   contentTypes: ['post'],
   selectors: {
-    contentArea: 'div[class*="editor"] textarea',
-    submitButton: 'button[class*="submit"]',
-    imageUpload: 'input[type="file"][accept*="image"]',
+    contentArea: 'textarea, div[role="textbox"], div[contenteditable="true"]',
+    submitButton: 'button',
+    imageUpload: 'input[type="file"][accept="image/png,image/jpeg,video/mp4"]',
     loginIndicator: 'div[class*="user-avatar"]',
   },
   limits: { textLength: 3000, imageCount: 9 },
   steps: ['fillContent', 'uploadImages', 'submit'],
+  execution: {
+    mode: 'dom',
+    preserveReusableTab: true,
+  },
   waitCondition: { selector: 'div[class*="editor"]', timeoutMs: 10000 },
 };

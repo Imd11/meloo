@@ -8,9 +8,9 @@ export const blueskyConfig: PlatformConfig = {
   cookieDomain: '.bsky.app',
   contentTypes: ['post'],
   selectors: {
-    contentArea: 'div[class*="ComposePost"] div[contenteditable="true"]',
+    contentArea: 'div[role="dialog"] div[contenteditable="true"], div[role="dialog"] [role="textbox"], div[role="textbox"][contenteditable="true"], div[class*="ComposePost"] div[contenteditable="true"], textarea[data-testid="composerTextArea"]',
     submitButton: 'button[data-testid="composerPublishBtn"]',
-    imageUpload: 'input[type="file"][accept*="image"]',
+    imageUpload: 'input[type="file"][accept*="image"], input[type="file"]',
     loginIndicator: 'div[data-testid="profileHeaderAvatar"]',
   },
   limits: { textLength: 300, imageCount: 4 },

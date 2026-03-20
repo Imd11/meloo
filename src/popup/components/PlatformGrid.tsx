@@ -1,118 +1,398 @@
-import React from 'react';
-import type { ContentType } from '@/shared/types';
+import React, { useState } from 'react';
+import type { ContentType, PlatformTargetOption, PlatformTargetSelection, UserProfile } from '@/shared/types';
 import type { LoginStatus } from '../hooks/usePlatformLoginStatus';
 import { usePlatforms } from '../hooks/usePlatforms';
+
+const TARGET_SLOT_WIDTH = 116;
 
 interface PlatformGridProps {
   contentType: ContentType;
   selected: string[];
   onChange: (ids: string[]) => void;
   loginStatuses: Map<string, LoginStatus>;
+  userProfiles: Map<string, UserProfile>;
+  selectedTargets: Record<string, PlatformTargetSelection>;
+  onTargetChange: (platformId: string, target?: PlatformTargetSelection) => void;
+  targetOptions: Map<string, PlatformTargetOption[]>;
+  loadingTargets: Set<string>;
 }
 
-const StatusDot: React.FC<{ status: LoginStatus }> = ({ status }) => {
-  if (status === 'checking') {
+// ── Local platform logos (bundled in assets/logos/) ──────────────────────────
+// Maps platform ID → logo filename (without extension).
+// Platforms sharing the same brand reuse the same file.
+const LOGO_FILE: Record<string, string> = {
+  weibo:            'weibo',
+  'weibo-article':  'weibo',
+  twitter:          'twitter',
+  xiaohongshu:      'xiaohongshu',
+  douban:           'douban',
+  xueqiu:           'xueqiu',
+  maimai:           'maimai',
+  linkedin:         'linkedin',
+  okjike:           'okjike',
+  zsxq:             'zsxq',
+  toutiao:          'toutiao',
+  'toutiao-article':'toutiao',
+  'juejin-post':    'juejin',
+  'juejin-article': 'juejin',
+  xiaoheihe:        'xiaoheihe',
+  facebook:         'facebook',
+  threads:          'threads',
+  bluesky:          'bluesky',
+  reddit:           'reddit',
+  instagram:        'instagram',
+  channels:         'channels',
+  'wechat-post':    'wechat',
+  line:             'channels',
+  telegram:         'channels',
+  whatsapp:         'channels',
+  'zhihu-thought':  'zhihu',
+  zhihu:            'zhihu',
+  douyin:           'douyin',
+  kuaishou:         'kuaishou',
+  'bilibili-post':  'bilibili',
+  bilibili:         'bilibili',
+  wechat:           'wechat',
+  baijiahao:        'baijiahao',
+  dedao:            'dedao',
+  substack:         'substack',
+  medium:           'medium',
+  'naver-blog':     'medium',
+  'brunch-story':   'medium',
+  jianshu:          'jianshu',
+  csdn:             'csdn',
+  penguin:          'penguin',
+  netease:          'netease',
+  sohu:             'sohu',
+  tonghuashun:      'tonghuashun',
+  caifuhao:         'caifuhao',
+  '51cto':          'cto51',
+  infoq:            'infoq',
+  segmentfault:     'segmentfault',
+  oschina:          'oschina',
+  aliyun:           'aliyun',
+  sspai:            'sspai',
+  woshipm:          'woshipm',
+  smzdm:            'smzdm',
+  wordpress:        'wordpress',
+  meipian:          'meipian',
+  yidianzixun:      'yidianzixun',
+  dayuhao:          'dayuhao',
+  kuaichuanhao:     'kuaichuanhao',
+  dingdianhao:      'dingdianhao',
+  chejia:           'chejia',
+};
+
+/** Resolve a local logo path for a platform (bundled PNG in assets/logos/). */
+const logoUrl = (id: string): string | undefined => {
+  const file = LOGO_FILE[id];
+  if (!file) return undefined;
+  // vite-plugin-static-copy copies src/assets/** → dist/assets/
+  return chrome.runtime.getURL(`assets/logos/${file}.png`);
+};
+
+// ── Sub-components ─────────────────────────────────────────────────────────
+
+/** Platform logo from bundled local assets, fallback to colored initial */
+const PlatformLogo: React.FC<{ id: string; name: string }> = ({ id, name }) => {
+  const [failed, setFailed] = useState(false);
+  const url = logoUrl(id);
+
+  if (url && !failed) {
     return (
-      <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-gray-300 animate-pulse" />
+      <img
+        src={url}
+        alt={name}
+        onError={() => setFailed(true)}
+        style={{
+          width: 20, height: 20, borderRadius: 5,
+          objectFit: 'contain', flexShrink: 0,
+          background: 'var(--c-surface)',
+        }}
+      />
     );
   }
+  // Fallback: colored initial
   return (
-    <span
-      className={`absolute top-1 right-1 w-2.5 h-2.5 rounded-full border border-white ${
-        status === 'connected' ? 'bg-green-500' : 'bg-gray-300'
-      }`}
-    />
+    <div style={{
+      width: 20, height: 20, borderRadius: 5, flexShrink: 0,
+      background: 'var(--c-elevated)', border: '1px solid var(--c-border)',
+      color: 'var(--c-fg-muted)', fontSize: 10, fontWeight: 700,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    }}>
+      {name.charAt(0)}
+    </div>
   );
 };
 
+/** User avatar with fallback */
+const UserAvatar: React.FC<{ username: string; url?: string }> = ({ username, url }) => {
+  const [failed, setFailed] = useState(false);
+  if (url && !failed) {
+    return (
+      <img
+        src={url}
+        alt={username}
+        onError={() => setFailed(true)}
+        style={{
+          width: 14, height: 14, borderRadius: '50%',
+          objectFit: 'cover', flexShrink: 0,
+        }}
+      />
+    );
+  }
+  return (
+    <div style={{
+      width: 14, height: 14, borderRadius: '50%', flexShrink: 0,
+      background: 'var(--c-elevated)', border: '1px solid var(--c-border)',
+      fontSize: 8, fontWeight: 700, color: 'var(--c-fg-muted)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    }}>
+      {username.charAt(0)}
+    </div>
+  );
+};
+
+/** Green checkbox */
+const Checkbox: React.FC<{ checked: boolean; onChange: () => void }> = ({ checked, onChange }) => (
+  <button
+    onClick={(e) => { e.stopPropagation(); onChange(); }}
+    style={{
+      flexShrink: 0, width: 16, height: 16, borderRadius: 4,
+      border: 'none', cursor: 'pointer',
+      background: checked ? 'var(--c-accent)' : 'transparent',
+      outline: `1.5px solid ${checked ? 'var(--c-accent)' : 'var(--c-border)'}`,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      transition: 'background .15s, outline-color .15s',
+    }}
+  >
+    {checked && (
+      <svg width="9" height="7" viewBox="0 0 9 7" fill="none">
+        <path d="M1 3.5L3.5 6 8 1" stroke="white" strokeWidth="1.5"
+          strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    )}
+  </button>
+);
+
+/** ExternalLink icon */
+const ExternalLinkIcon = () => (
+  <svg width="9" height="9" viewBox="0 0 12 12" fill="none"
+    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 2H2a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1V7" />
+    <path d="M8 1h3v3M11 1L6 6" />
+  </svg>
+);
+
+// ── Main component ──────────────────────────────────────────────────────────
+
 export const PlatformGrid: React.FC<PlatformGridProps> = ({
-  contentType,
-  selected,
-  onChange,
-  loginStatuses,
+  contentType, selected, onChange, loginStatuses, userProfiles, selectedTargets, onTargetChange, targetOptions, loadingTargets,
 }) => {
   const platforms = usePlatforms(contentType);
 
-  const toggle = (id: string) => {
-    if (selected.includes(id)) {
-      onChange(selected.filter((s) => s !== id));
-    } else {
-      onChange([...selected, id]);
-    }
-  };
+  const toggle = (id: string) =>
+    onChange(selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]);
 
-  const selectAll = () => {
-    onChange(platforms.map((p) => p.id));
-  };
+  const connectedIds = platforms
+    .filter((p) => loginStatuses.get(p.id) === 'connected').map((p) => p.id);
+  const allSelected = platforms.length > 0 && platforms.every((p) => selected.includes(p.id));
 
-  const selectConnected = () => {
-    onChange(
-      platforms
-        .filter((p) => loginStatuses.get(p.id) === 'connected')
-        .map((p) => p.id)
-    );
+  /** Open platform login page in a new tab */
+  const openLogin = (e: React.MouseEvent, publishUrl: string) => {
+    e.stopPropagation();
+    const origin = new URL(publishUrl).origin;
+    chrome.tabs.create({ url: origin });
   };
-
-  const deselectAll = () => {
-    onChange([]);
-  };
-
-  const connectedCount = platforms.filter(
-    (p) => loginStatuses.get(p.id) === 'connected'
-  ).length;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-gray-700">
-          选择平台 ({selected.length}/{platforms.length})
-          <span className="ml-2 text-xs text-green-600 font-normal">
-            {connectedCount} 个已连接
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Header row */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 13, color: 'var(--c-fg-muted)' }}>
+            已选{' '}
+            <span style={{ color: 'var(--c-fg)', fontWeight: 600 }}>{selected.length}</span>
+            {' / '}{platforms.length}
           </span>
-        </span>
-        <div className="flex gap-2">
+          {connectedIds.length > 0 && (
+            <span style={{
+              fontSize: 11, padding: '2px 7px', borderRadius: 20,
+              background: 'var(--c-accent-muted)', color: 'var(--c-accent-fg)',
+            }}>
+              {connectedIds.length} 已连接
+            </span>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 12 }}>
           <button
-            onClick={selectConnected}
-            className="text-xs text-green-600 hover:text-green-700"
+            onClick={() => onChange(connectedIds)}
+            style={{ fontSize: 12, color: 'var(--c-accent-fg)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
             选已连接
           </button>
           <button
-            onClick={selectAll}
-            className="text-xs text-indigo-600 hover:text-indigo-700"
+            onClick={() => onChange(allSelected ? [] : platforms.map((p) => p.id))}
+            style={{ fontSize: 12, color: 'var(--c-link)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
-            全选
-          </button>
-          <button
-            onClick={deselectAll}
-            className="text-xs text-gray-500 hover:text-gray-700"
-          >
-            清除
+            {allSelected ? '取消全选' : '全选'}
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-5 gap-2">
+      {/* 2-column grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
         {platforms.map((platform) => {
           const isSelected = selected.includes(platform.id);
-          const loginStatus = loginStatuses.get(platform.id) ?? 'checking';
+          const status = loginStatuses.get(platform.id) ?? 'checking';
+          const profile = userProfiles.get(platform.id);
+          const isConnected = status === 'connected';
+          const isChecking = status === 'checking';
+          const supportsTargetSelection = !!platform.targetSelection;
+          const options = targetOptions.get(platform.id) ?? [];
+          const loadingTargetOptions = loadingTargets.has(platform.id);
+          const selectedTarget = selectedTargets[platform.id];
+          const targetSelectDisabled = !isSelected || !isConnected || loadingTargetOptions || options.length === 0;
+          const targetPlaceholder = loadingTargetOptions
+            ? '加载中'
+            : !isConnected
+              ? '未连接'
+              : options.length === 0
+                ? '无目标'
+                : platform.targetSelection?.placeholder ?? '选择目标';
+
           return (
-            <button
+            <div
               key={platform.id}
+              role="button"
+              tabIndex={0}
+              aria-pressed={isSelected}
               onClick={() => toggle(platform.id)}
-              className={`relative flex flex-col items-center gap-1 p-2.5 rounded-lg border text-xs
-                          transition-colors ${
-                            isSelected
-                              ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                              : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
-                          }`}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  toggle(platform.id);
+                }
+              }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8, minWidth: 0,
+                padding: '1.35px 10px', borderRadius: 8, cursor: 'pointer',
+                textAlign: 'left', border: 'none',
+                transition: 'background .1s, outline-color .1s',
+                background: isSelected ? 'var(--c-accent-muted)' : 'var(--c-elevated)',
+                outline: `1px solid ${isSelected ? 'var(--c-accent)' : 'var(--c-border)'}`,
+              }}
             >
-              <StatusDot status={loginStatus} />
-              <div className="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center text-xs font-bold">
-                {platform.name.charAt(0)}
+              {/* Checkbox */}
+              <Checkbox checked={isSelected} onChange={() => toggle(platform.id)} />
+
+              {/* Logo */}
+              <PlatformLogo id={platform.id} name={platform.name} />
+
+              {/* Text info */}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {/* Platform name + status dot */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                  <span style={{
+                    fontSize: 12, fontWeight: 500, color: 'var(--c-fg)',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    maxWidth: supportsTargetSelection ? 60 : 72,
+                  }}>
+                    {platform.name}
+                  </span>
+                  <span style={{
+                    width: 5, height: 5, borderRadius: '50%', flexShrink: 0,
+                    background: isChecking ? 'var(--c-border)'
+                      : isConnected ? 'var(--c-accent-fg)'
+                      : 'var(--c-border)',
+                    opacity: isChecking ? 0.6 : 1,
+                  }} />
+                  {supportsTargetSelection && (
+                    <div style={{ marginLeft: 'auto', width: TARGET_SLOT_WIDTH, flexShrink: 0 }}>
+                      <select
+                        value={selectedTarget?.id ?? ''}
+                        disabled={targetSelectDisabled}
+                        onClick={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onChange={(event) => {
+                          event.stopPropagation();
+                          const nextId = event.target.value;
+                          const nextTarget = options.find((option) => option.id === nextId);
+                          onTargetChange(
+                            platform.id,
+                            nextTarget ? { id: nextTarget.id, label: nextTarget.label } : undefined,
+                          );
+                        }}
+                        title={selectedTarget?.label ?? targetPlaceholder}
+                        style={{
+                          width: '100%',
+                          padding: 0,
+                          border: 'none',
+                          background: 'transparent',
+                          color: isSelected ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)',
+                          fontSize: 10,
+                          lineHeight: 1.2,
+                          cursor: targetSelectDisabled ? 'default' : 'pointer',
+                          opacity: isSelected ? 1 : 0.72,
+                          outline: 'none',
+                        }}
+                      >
+                        <option value="">{targetPlaceholder}</option>
+                        {options.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {/* Connected: show avatar + username */}
+                {isConnected && profile ? (
+                  <div style={{
+                    display: 'flex', alignItems: 'center', gap: 4, marginTop: 3,
+                  }}>
+                    <UserAvatar username={profile.username} url={profile.avatarUrl} />
+                    <span style={{
+                      fontSize: 10, color: 'var(--c-fg-muted)',
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      maxWidth: 60,
+                    }}>
+                      {profile.username}
+                    </span>
+                  </div>
+                ) : isConnected ? (
+                  // Connected but no profile yet
+                  <span style={{ fontSize: 10, color: 'var(--c-accent-fg)', marginTop: 3, display: 'block' }}>
+                    已连接
+                  </span>
+                ) : isChecking ? (
+                  <span style={{ fontSize: 10, color: 'var(--c-fg-subtle)', marginTop: 3, display: 'block' }}>
+                    检测中...
+                  </span>
+                ) : (
+                  /* Not logged in — show "添加" link */
+                  <button
+                    onClick={(e) => openLogin(e, platform.publishUrl)}
+                    style={{
+                      marginTop: 3, padding: 0, border: 'none',
+                      background: 'transparent', cursor: 'pointer',
+                      fontSize: 10, color: 'var(--c-fg-muted)',
+                      transition: 'color .15s',
+                    }}
+                    onMouseEnter={(e) => {
+                      (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-link)';
+                    }}
+                    onMouseLeave={(e) => {
+                      (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg-muted)';
+                    }}
+                  >
+                    + 添加
+                  </button>
+                )}
               </div>
-              <span className="truncate w-full text-center leading-tight">{platform.name}</span>
-            </button>
+            </div>
           );
         })}
       </div>

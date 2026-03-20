@@ -1,6 +1,6 @@
 import type { PlatformAdapterOverrides } from '../types';
 import type { PlatformConfig } from '@/shared/types';
-import { waitForElement, setContentEditableValue, setInputValue } from '@/content/domHelpers';
+import { waitForElement, setInputValue } from '@/content/domHelpers';
 
 /**
  * WeChat Official Account article editor uses a rich text editor.
@@ -17,9 +17,11 @@ export const wechatOverrides: PlatformAdapterOverrides = {
 
     const editor = await waitForElement(config.selectors.contentArea, 5000);
     if (editor instanceof HTMLElement) {
+      editor.focus();
       const paragraphs = content.split('\n').filter(Boolean);
       const html = paragraphs.map((p) => `<p>${p}</p>`).join('');
-      setContentEditableValue(editor, html);
+      editor.innerHTML = html;
+      editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     }
   },
 };

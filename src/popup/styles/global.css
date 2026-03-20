@@ -1,3 +1,71 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ── CSS Design Tokens ─────────────────────────────────────────── */
+
+:root, [data-theme="dark"] {
+  --c-canvas:        #0d1117;
+  --c-surface:       #161b22;
+  --c-elevated:      #21262d;
+  --c-border:        #30363d;
+  --c-border-subtle: #21262d;
+  --c-fg:            #e6edf3;
+  --c-fg-muted:      #7d8590;
+  --c-fg-subtle:     #484f58;
+  --c-accent:        #238636;
+  --c-accent-hover:  #2ea043;
+  --c-accent-fg:     #3fb950;
+  --c-accent-muted:  #0f2b1a;
+  --c-link:          #58a6ff;
+  --c-danger:        #f85149;
+  --c-warning:       #d29922;
+  --c-nav:           #010409;
+  --c-success-glow:  rgba(35,134,54,.35);
+  --c-shadow-sm:     rgba(0,0,0,.4);
+}
+
+[data-theme="light"] {
+  --c-canvas:        #ffffff;
+  --c-surface:       #f6f8fa;
+  --c-elevated:      #eaeef2;
+  --c-border:        #d0d7de;
+  --c-border-subtle: #eaeef2;
+  --c-fg:            #1f2328;
+  --c-fg-muted:      #636c76;
+  --c-fg-subtle:     #8c959f;
+  --c-accent:        #1a7f37;
+  --c-accent-hover:  #1f883d;
+  --c-accent-fg:     #1a7f37;
+  --c-accent-muted:  #dafbe1;
+  --c-link:          #0969da;
+  --c-danger:        #d1242f;
+  --c-warning:       #9a6700;
+  --c-nav:           #f6f8fa;
+  --c-success-glow:  rgba(26,127,55,.2);
+  --c-shadow-sm:     rgba(0,0,0,.12);
+}
+
+/* ── Base ──────────────────────────────────────────────────────── */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background .2s, color .2s;
+}
+
+#root { min-height: 100vh; }
+
+/* ── Scrollbar ─────────────────────────────────────────────────── */
+/* 仅对 div 应用自定义滚动条；html/body 保留 macOS overlay 滚动条（不占空间） */
+
+div::-webkit-scrollbar { width: 5px; }
+div::-webkit-scrollbar-track { background: transparent; }
+div::-webkit-scrollbar-thumb { background: var(--c-border); border-radius: 3px; }

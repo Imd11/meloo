@@ -2,32 +2,35 @@ import type { PlatformConfig } from '@/shared/types';
 import type { BackgroundToContentMessage, ContentToBackgroundMessage } from '@/shared/messages';
 import { waitForElement, setInputValue, setContentEditableValue, clickElement } from './domHelpers';
 import { injectFiles } from './mediaInjector';
-import { DEFAULT_WAIT_TIMEOUT_MS } from '@/shared/constants';
 
-const sendResult = (msg: ContentToBackgroundMessage): void => {
-  chrome.runtime.sendMessage(msg);
-};
-
-const executePublish = async (
+export const executePublish = async (
   config: PlatformConfig,
   job: BackgroundToContentMessage['job']
-): Promise<void> => {
-  // 1. Wait for page to be ready
-  const timeout = config.waitCondition?.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
-  const waitSelector = config.waitCondition?.selector ?? config.selectors.contentArea;
-  await waitForElement(waitSelector, timeout);
+): Promise<ContentToBackgroundMessage> => {
+  console.log(`[Meloo] Starting execution for ${config.id}`);
 
-  // 2. Check login status
-  if (config.selectors.loginIndicator) {
-    const loggedIn = document.querySelector(config.selectors.loginIndicator);
-    if (!loggedIn) {
-      sendResult({ type: 'execute:login-required' });
-      return;
+  // Background has already:
+  //  1. Waited for the page to load (openTabAndWait)
+  //  2. Confirmed the content area exists (MAIN world fill)
+  //  3. Verified login via cookies (popup)
+  // So we skip the redundant waitForElement + login indicator checks here
+  // and jump straight to executing the remaining steps.
+
+  const resolveGenericImageUploads = (): string[] => {
+    const bodyImages = [...job.imageDataUrls];
+    if (job.contentType !== 'article') return bodyImages;
+    if (!job.coverImageDataUrl) return bodyImages;
+
+    // If a platform has no dedicated cover slot, treat cover as the leading image.
+    if (!config.selectors.coverImageUpload) {
+      return [job.coverImageDataUrl, ...bodyImages.filter((url) => url !== job.coverImageDataUrl)];
     }
-  }
 
-  // 3. Execute steps in order
+    return bodyImages;
+  };
+
   for (const step of config.steps) {
+    console.log(`[Meloo] Executing step: ${step}`);
     switch (step) {
       case 'fillTitle': {
         if (config.selectors.titleInput && job.title) {
@@ -35,7 +38,7 @@ const executePublish = async (
           if (titleEl instanceof HTMLInputElement || titleEl instanceof HTMLTextAreaElement) {
             setInputValue(titleEl, job.title);
           } else if (titleEl instanceof HTMLElement) {
-            setContentEditableValue(titleEl, job.title);
+            await setContentEditableValue(titleEl, job.title);
           }
         }
         break;
@@ -46,21 +49,35 @@ const executePublish = async (
         if (contentEl instanceof HTMLInputElement || contentEl instanceof HTMLTextAreaElement) {
           setInputValue(contentEl, text);
         } else if (contentEl instanceof HTMLElement) {
-          setContentEditableValue(contentEl, text);
+          await setContentEditableValue(contentEl, text);
         }
+        console.log(`[Meloo] Content filled (${text.length} chars)`);
         break;
       }
       case 'uploadImages': {
-        if (config.selectors.imageUpload && job.imageDataUrls.length > 0) {
-          const maxImages = config.limits.imageCount ?? job.imageDataUrls.length;
-          const images = job.imageDataUrls.slice(0, maxImages);
-          await injectFiles(config.selectors.imageUpload, images, 'image', 'png');
+        const uploadSelector = config.selectors.imageUpload;
+        const imagesToUpload = resolveGenericImageUploads();
+        if (uploadSelector && imagesToUpload.length > 0) {
+          const maxImages = config.limits.imageCount ?? imagesToUpload.length;
+          const images = imagesToUpload.slice(0, maxImages);
+          await injectFiles(uploadSelector, images, 'image', 'png');
+          console.log(`[Meloo] Uploaded ${images.length} images`);
+        }
+        break;
+      }
+      case 'uploadCoverImage': {
+        if (job.contentType !== 'article') break;
+        const coverSelector = config.selectors.coverImageUpload;
+        if (coverSelector && job.coverImageDataUrl) {
+          await injectFiles(coverSelector, [job.coverImageDataUrl], 'cover', 'png');
+          console.log('[Meloo] Uploaded cover image');
         }
         break;
       }
       case 'uploadAudio': {
         if (config.selectors.audioUpload && job.audioDataUrl) {
           await injectFiles(config.selectors.audioUpload, [job.audioDataUrl], 'audio', 'mp3');
+          console.log(`[Meloo] Uploaded audio`);
         }
         break;
       }
@@ -69,32 +86,25 @@ const executePublish = async (
           const submitBtn = await waitForElement(config.selectors.submitButton, 5000);
           if (submitBtn instanceof HTMLElement) {
             await clickElement(submitBtn);
+            console.log(`[Meloo] Auto-submitted`);
           }
         } else {
-          // Highlight the submit button for manual confirmation
           const submitBtn = document.querySelector(config.selectors.submitButton);
           if (submitBtn instanceof HTMLElement) {
             submitBtn.style.outline = '3px solid #4f46e5';
             submitBtn.style.outlineOffset = '2px';
             submitBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            console.log(`[Meloo] Submit button highlighted for manual action`);
           }
         }
         break;
       }
       case 'setTags': {
-        // Platform-specific — handled by adapter overrides
         break;
       }
     }
   }
 
-  sendResult({ type: 'execute:success' });
-};
-
-export const handleMessage = (message: BackgroundToContentMessage): void => {
-  if (message.type === 'execute') {
-    executePublish(message.config, message.job).catch((err) => {
-      sendResult({ type: 'execute:failed', error: String(err) });
-    });
-  }
+  console.log(`[Meloo] Execution complete for ${config.id}`);
+  return { type: 'execute:success' };
 };

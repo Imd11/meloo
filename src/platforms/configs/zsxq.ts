@@ -6,8 +6,9 @@ export const zsxqConfig: PlatformConfig = {
   icon: 'zsxq.png',
   publishUrl: 'https://wx.zsxq.com/',
   cookieDomain: '.zsxq.com',
-  contentTypes: ['post'],
+  contentTypes: ['post', 'article'],
   selectors: {
+    titleInput: 'input[class*="title"]',
     contentArea: 'div[class*="ql-editor"][contenteditable="true"]',
     submitButton: 'button[class*="submit-btn"]',
     imageUpload: 'input[type="file"][accept*="image"]',
@@ -16,4 +17,9 @@ export const zsxqConfig: PlatformConfig = {
   limits: { textLength: 10000, imageCount: 9 },
   steps: ['fillContent', 'uploadImages', 'submit'],
   waitCondition: { selector: 'div[class*="ql-editor"]', timeoutMs: 10000 },
+  targetSelection: {
+    required: true,
+    placeholder: '请选择星球',
+    fetchKey: 'zsxq',
+  },
 };

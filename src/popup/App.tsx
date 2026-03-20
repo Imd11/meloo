@@ -1,134 +1,647 @@
-import React, { useState } from 'react';
-import type { ContentType } from '@/shared/types';
+import React, { useState, useRef, useEffect } from 'react';
+import type { ContentType, PlatformTargetSelection } from '@/shared/types';
+import { allPlatformConfigs } from '@/platforms/configs';
+import { Mascot } from './components/Mascot';
 import { TabSwitcher } from './components/TabSwitcher';
 import { ContentEditor } from './components/ContentEditor';
+import { ArticleImporter } from './components/ArticleImporter';
 import { PlatformGrid } from './components/PlatformGrid';
 import { SyncStatus } from './components/SyncStatus';
+import { FileTree } from './components/FileTree';
 import { useSyncState } from './hooks/useSyncState';
 import { useDraftAutoSave, useDraftRestore, clearDraft } from './hooks/useDraft';
 import { usePlatformLoginStatus } from './hooks/usePlatformLoginStatus';
+import { useUserProfiles } from './hooks/useUserProfiles';
+import { usePlatformTargets } from './hooks/usePlatformTargets';
+import { useTheme, type ThemeMode } from './hooks/useTheme';
+import { useFileTree } from './hooks/useFileTree';
+import type { FileEntry } from './hooks/useFileTree';
+
+// ── Icons ──────────────────────────────────────────────────────────────────
+
+const SunIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="5"/>
+    <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+    <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+  </svg>
+);
+
+const MoonIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+  </svg>
+);
+
+const MonitorIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+    <line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+  </svg>
+);
+
+const RefreshIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
+    <path d="M8 2.5A5.5 5.5 0 1 0 13.5 8H12a4 4 0 1 1-1.172-2.828L9.414 6.586A.5.5 0 0 0 9.707 7.5H13.5a.5.5 0 0 0 .5-.5V3.207a.5.5 0 0 0-.854-.354L12.12 3.88A5.48 5.48 0 0 0 8 2.5z"/>
+  </svg>
+);
+
+const EyeIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+    <circle cx="12" cy="12" r="3"/>
+  </svg>
+);
+
+const PencilIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+  </svg>
+);
+
+// ── Theme picker dropdown ──────────────────────────────────────────────────
+
+const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: React.ReactNode }[] = [
+  { mode: 'light',  label: '浅色模式', icon: <SunIcon /> },
+  { mode: 'dark',   label: '深色模式', icon: <MoonIcon /> },
+  { mode: 'system', label: '跟随系统', icon: <MonitorIcon /> },
+];
+
+const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }> = ({ mode, setMode }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Close on outside click
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  const current = THEME_OPTIONS.find((o) => o.mode === mode) ?? THEME_OPTIONS[2];
+
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button
+        onClick={() => setOpen(!open)}
+        title="切换主题"
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          fontSize: 13, color: 'var(--c-fg-muted)',
+          background: 'var(--c-elevated)', border: '1px solid var(--c-border)',
+          borderRadius: 8, padding: '6px 11px', cursor: 'pointer',
+          transition: 'color .15s, border-color .15s',
+        }}
+        onMouseEnter={(e) => {
+          (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg)';
+          (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--c-fg-muted)';
+        }}
+        onMouseLeave={(e) => {
+          (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg-muted)';
+          (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--c-border)';
+        }}
+      >
+        {current.icon}
+        <span style={{ fontSize: 12 }}>{current.label}</span>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M2 3.5l3 3 3-3"/>
+        </svg>
+      </button>
+
+      {open && (
+        <div style={{
+          position: 'absolute', top: 'calc(100% + 6px)', right: 0,
+          background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+          borderRadius: 10, padding: 4, minWidth: 140,
+          boxShadow: '0 8px 24px var(--c-shadow-sm)',
+          zIndex: 100,
+        }}>
+          {THEME_OPTIONS.map(({ mode: m, label, icon }) => (
+            <button
+              key={m}
+              onClick={() => { setMode(m); setOpen(false); }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 9,
+                width: '100%', padding: '8px 12px', borderRadius: 7,
+                fontSize: 13, cursor: 'pointer', border: 'none',
+                background: mode === m ? 'var(--c-elevated)' : 'transparent',
+                color: mode === m ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+                transition: 'background .1s, color .1s',
+              }}
+              onMouseEnter={(e) => {
+                if (m !== mode) {
+                  (e.currentTarget as HTMLButtonElement).style.background = 'var(--c-elevated)';
+                  (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg)';
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (m !== mode) {
+                  (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+                  (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg-muted)';
+                }
+              }}
+            >
+              {icon}
+              <span>{label}</span>
+              {mode === m && (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ marginLeft: 'auto' }}>
+                  <path d="M2 6l3 3 5-5"/>
+                </svg>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ── App ───────────────────────────────────────────────────────────────────
 
 export const App: React.FC = () => {
   const [contentType, setContentType] = useState<ContentType>('post');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [coverImageDataUrl, setCoverImageDataUrl] = useState<string | undefined>();
   const [imageDataUrls, setImageDataUrls] = useState<string[]>([]);
   const [audioDataUrl, setAudioDataUrl] = useState<string | undefined>();
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
+  const [selectedTargets, setSelectedTargets] = useState<Record<string, PlatformTargetSelection>>({});
   const [autoPublish, setAutoPublish] = useState(false);
+  const [markdownMode, setMarkdownMode] = useState(false);
+
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const filesRef = useRef<FileEntry[]>([]);
+  const titleRef = useRef(title);
+  const contentRef = useRef(content);
+  const selectedPlatformsRef = useRef(selectedPlatforms);
+  const activeFileRef = useRef<FileEntry | null>(null);
+  const autoPublishRef = useRef(autoPublish);
+  const contentTypeRef = useRef(contentType);
+
+  const {
+    dirHandle, files, activeFile, permState,
+    isLoading: fileTreeLoading, error: fileTreeError,
+    bindDirectory, unbindDirectory, requestPermission,
+    openFile, notifyDocumentChange,
+    createFile, deleteFile, renameFile,
+  } = useFileTree({
+    onExternalChange: (newContent, fileTitle) => {
+      setContent(newContent);
+      if (fileTitle) setTitle(fileTitle);
+      setContentType('article');
+    },
+  });
+
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
+  useEffect(() => {
+    titleRef.current = title;
+  }, [title]);
+
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
+
+  useEffect(() => {
+    selectedPlatformsRef.current = selectedPlatforms;
+  }, [selectedPlatforms]);
+
+  useEffect(() => {
+    setSelectedTargets((prev) => {
+      const next = Object.fromEntries(
+        Object.entries(prev).filter(([platformId]) => selectedPlatforms.includes(platformId)),
+      ) as Record<string, PlatformTargetSelection>;
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
+    });
+  }, [selectedPlatforms]);
+
+  useEffect(() => {
+    activeFileRef.current = activeFile;
+  }, [activeFile]);
+
+  useEffect(() => {
+    autoPublishRef.current = autoPublish;
+  }, [autoPublish]);
+
+  useEffect(() => {
+    contentTypeRef.current = contentType;
+  }, [contentType]);
 
   useDraftAutoSave({
     contentType,
     title,
     content,
+    coverImageDataUrl,
     imageDataUrls,
     audioDataUrl,
     selectedPlatformIds: selectedPlatforms,
+    selectedTargets,
+    enabled: activeFile === null,
   });
-
   useDraftRestore({
     setContentType,
     setTitle,
     setContent,
+    setCoverImageDataUrl,
     setImageDataUrls,
     setAudioDataUrl,
     setSelectedPlatforms,
+    setSelectedTargets,
   });
 
   const { syncing, statuses, startSync } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
+  const userProfiles = useUserProfiles(loginStatuses);
+  const { targetOptions, loadingTargets } = usePlatformTargets(loginStatuses, selectedPlatforms);
+
+  useEffect(() => {
+    setSelectedTargets((prev) => {
+      let changed = false;
+      const next = { ...prev };
+
+      selectedPlatforms.forEach((platformId) => {
+        const config = allPlatformConfigs.find((platform) => platform.id === platformId);
+        if (!config?.targetSelection?.required) return;
+
+        const options = targetOptions.get(platformId) ?? [];
+        if (options.length === 0) return;
+
+        const current = next[platformId];
+        const currentStillValid = current && options.some((option) => option.id === current.id);
+        if (currentStillValid) return;
+
+        next[platformId] = { id: options[0].id, label: options[0].label };
+        changed = true;
+      });
+
+      return changed ? next : prev;
+    });
+  }, [selectedPlatforms, targetOptions]);
+
+  const requiredTargetPlatformIds = selectedPlatforms.filter((platformId) => {
+    const config = allPlatformConfigs.find((platform) => platform.id === platformId);
+    return config?.targetSelection?.required;
+  });
+  const missingRequiredTargets = requiredTargetPlatformIds.filter((platformId) => !selectedTargets[platformId]?.id);
+
+  const canSync = !syncing && selectedPlatforms.length > 0 && content.trim().length > 0 && missingRequiredTargets.length === 0;
+  const syncButtonLabel = syncing
+    ? '同步中...'
+    : autoPublish
+      ? `开始同步并自动发布${selectedPlatforms.length > 0 ? `（${selectedPlatforms.length} 个平台）` : ''}`
+      : `开始同步并填充内容${selectedPlatforms.length > 0 ? `（${selectedPlatforms.length} 个平台）` : ''}`;
+
+  const syncActiveFileDocument = (nextTitle: string, nextContent: string) => {
+    if (activeFile) {
+      notifyDocumentChange({
+        title: nextTitle,
+        content: nextContent,
+      });
+    }
+  };
+
+  const handleEditorTitleChange = (newTitle: string) => {
+    setTitle(newTitle);
+    syncActiveFileDocument(newTitle, content);
+  };
+
+  const handleEditorContentChange = (newContent: string) => {
+    setContent(newContent);
+    syncActiveFileDocument(title, newContent);
+  };
+
+  const handleOpenFile = (entry: FileEntry) => {
+    void openFile(entry, { title, content });
+  };
 
   const handleSync = () => {
     startSync({
-      id: crypto.randomUUID(),
-      contentType,
-      title: title || undefined,
-      content,
-      imageDataUrls,
-      audioDataUrl,
+      id: crypto.randomUUID(), contentType,
+      title: title || undefined, content,
+      coverImageDataUrl,
+      imageDataUrls, audioDataUrl,
       platformIds: selectedPlatforms,
+      targets: selectedTargets,
       autoPublish,
     });
     void clearDraft();
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="max-w-3xl mx-auto py-8 px-4">
-        {/* Header */}
-        <header className="mb-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">ContentSync</h1>
-              <p className="text-sm text-gray-500 mt-1">内容同步助手 — 一键分发到所有平台</p>
-            </div>
-            <button
-              onClick={refreshLogin}
-              className="text-xs text-gray-500 hover:text-gray-700 px-3 py-1.5 border border-gray-200 rounded-lg"
-            >
-              刷新连接状态
-            </button>
-          </div>
-        </header>
+    <div style={{ height: '100vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--c-canvas)' }}>
 
-        {/* Content Card */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+      {/* ── Nav bar ─────────────────────────────────────────────────── */}
+      <header style={{
+        flexShrink: 0,
+        background: 'var(--c-nav)',
+        borderBottom: '1px solid var(--c-border-subtle)',
+        backdropFilter: 'blur(12px)',
+        zIndex: 50,
+      }}>
+        <div style={{
+          maxWidth: 1500, margin: '0 auto', padding: '0 32px',
+          height: 56, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        }}>
+          {/* Logo */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{
+              width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+              background: 'linear-gradient(135deg,var(--c-accent),var(--c-accent-hover))',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 14, fontWeight: 700, color: '#fff',
+            }}>C</div>
+            <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-fg)' }}>Meloo</span>
+            <span style={{
+              fontSize: 11, color: 'var(--c-fg-subtle)',
+              padding: '2px 8px', border: '1px solid var(--c-border)',
+              borderRadius: 20,
+            }}>AI 内容分发助手</span>
+          </div>
+
+          {/* Right actions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ThemePicker mode={themeMode} setMode={setThemeMode} />
+          </div>
+        </div>
+      </header>
+
+      {/* ── Three-column main ───────────────────────────────────────── */}
+      <main style={{
+        flex: 1, minHeight: 0,
+        maxWidth: 1500, width: '100%', margin: '0 auto', padding: '0 32px',
+        display: 'grid', gridTemplateColumns: '380px 1fr 380px', gap: 24, alignItems: 'stretch',
+      }}>
+        {/* FILE TREE column */}
+        <div style={{
+          overflow: 'hidden',
+          display: 'flex', flexDirection: 'column', gap: 14,
+          paddingTop: 36, paddingBottom: 24,
+        }}>
+          <div style={{ flexShrink: 0 }}>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>本地文件</h2>
+            <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
+              绑定 .md 文件夹，与磁盘双向同步
+            </p>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            <FileTree
+              dirHandle={dirHandle}
+              files={files}
+              activeFile={activeFile}
+              permState={permState}
+              isLoading={fileTreeLoading}
+              error={fileTreeError}
+              onBind={() => void bindDirectory()}
+              onUnbind={() => void unbindDirectory()}
+              onOpenFile={handleOpenFile}
+              onCreateFile={(name) => void createFile(name)}
+              onDeleteFile={(entry) => void deleteFile(entry)}
+              onRenameFile={(entry, newName) => void renameFile(entry, newName)}
+              onRequestPermission={() => void requestPermission()}
+            />
+          </div>
+        </div>
+
+        {/* LEFT: content editing — outer = scroll container, inner = flex layout */}
+        <div style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '36px 0 60px' }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>创作内容</h2>
+            <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
+              编写内容后，选择目标平台一键同步发布
+            </p>
+          </div>
+
           <TabSwitcher value={contentType} onChange={setContentType} />
 
-          <div className="p-5 space-y-5">
-            <ContentEditor
-              contentType={contentType}
-              title={title}
-              onTitleChange={setTitle}
-              content={content}
-              onContentChange={setContent}
-              imageDataUrls={imageDataUrls}
-              onImagesChange={setImageDataUrls}
-              audioDataUrl={audioDataUrl}
-              onAudioChange={setAudioDataUrl}
+          {contentType === 'article' && (
+            <ArticleImporter
+              onClear={() => { setTitle(''); setContent(''); }}
+              onImport={(importedTitle, importedContent) => {
+                setTitle(importedTitle);
+                setContent(importedContent);
+              }}
             />
-          </div>
-        </div>
+          )}
 
-        {/* Platform Card */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 mt-4 p-5">
-          <PlatformGrid
-            contentType={contentType}
-            selected={selectedPlatforms}
-            onChange={setSelectedPlatforms}
-            loginStatuses={loginStatuses}
+          <ContentEditor
+            contentType={contentType} title={title} onTitleChange={handleEditorTitleChange}
+            content={content} onContentChange={handleEditorContentChange}
+            coverImageDataUrl={coverImageDataUrl} onCoverImageChange={setCoverImageDataUrl}
+            imageDataUrls={imageDataUrls} onImagesChange={setImageDataUrls}
+            audioDataUrl={audioDataUrl} onAudioChange={setAudioDataUrl}
+            markdownPreview={contentType === 'article' && markdownMode}
           />
+
+          {/* Markdown mode toggle (article only) */}
+          {contentType === 'article' && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                onClick={() => setMarkdownMode(!markdownMode)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  padding: '7px 13px', borderRadius: 8,
+                  fontSize: 13, fontWeight: 500, cursor: 'pointer',
+                  border: `1px solid ${markdownMode ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                  background: markdownMode ? 'var(--c-accent)' : 'var(--c-elevated)',
+                  color: markdownMode ? '#fff' : 'var(--c-fg-muted)',
+                  transition: 'background .2s, color .2s, border-color .2s, opacity .15s',
+                }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.opacity = '0.82'; }}
+                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.opacity = '1'; }}
+              >
+                {markdownMode ? <EyeIcon /> : <PencilIcon />}
+                {markdownMode ? '隐藏预览' : 'Markdown 预览'}
+              </button>
+            </div>
+          )}
+
+          {/* Auto-publish row */}
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+            borderRadius: 12, padding: '14px 18px',
+          }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--c-fg)' }}>自动发布</div>
+              <div style={{ fontSize: 12, color: 'var(--c-fg-muted)', marginTop: 3 }}>
+                同步后自动点击发布按钮，无需手动确认
+              </div>
+            </div>
+            <button
+              onClick={() => setAutoPublish(!autoPublish)}
+              style={{
+                position: 'relative', width: 44, height: 24,
+                borderRadius: 12, flexShrink: 0, border: 'none', cursor: 'pointer',
+                background: autoPublish ? 'var(--c-accent)' : 'var(--c-elevated)',
+                outline: `1.5px solid ${autoPublish ? 'var(--c-accent-hover)' : 'var(--c-border)'}`,
+                transition: 'background .2s, outline-color .2s',
+              }}
+            >
+              <span style={{
+                position: 'absolute', top: 3, left: 3, width: 18, height: 18,
+                borderRadius: '50%', background: '#fff',
+                boxShadow: '0 1px 4px rgba(0,0,0,.3)',
+                transition: 'transform .2s',
+                transform: autoPublish ? 'translateX(20px)' : 'translateX(0)',
+              }} />
+            </button>
+          </div>
+        </div>
         </div>
 
-        {/* Sync Status */}
-        {syncing && (
-          <div className="mt-4">
-            <SyncStatus statuses={statuses} />
+        {/* RIGHT: platform selection */}
+        <div style={{
+          overflow: 'hidden',
+          display: 'flex', flexDirection: 'column', gap: 14,
+          paddingTop: 36, paddingBottom: 24,
+        }}>
+          <div style={{ flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>目标平台</h2>
+              <button
+                onClick={refreshLogin}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  fontSize: 13, color: 'var(--c-fg-muted)',
+                  background: 'var(--c-elevated)', border: '1px solid var(--c-border)',
+                  borderRadius: 8, padding: '6px 12px', cursor: 'pointer',
+                }}
+              >
+                <RefreshIcon />
+                刷新状态
+              </button>
+            </div>
+            <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
+              选择要同步的社交平台
+            </p>
           </div>
-        )}
 
-        {/* Footer Actions */}
-        <div className="mt-4 bg-white rounded-xl shadow-sm border border-gray-200 p-4 flex items-center justify-between">
-          <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={autoPublish}
-              onChange={(e) => setAutoPublish(e.target.checked)}
-              className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-            />
-            开启直接发布
-          </label>
+          {/* Platform card — fixed height, internal scroll */}
+          <div style={{
+            flex: 1, minHeight: 0,
+            background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+            borderRadius: 12, overflow: 'hidden',
+            display: 'flex', flexDirection: 'column',
+          }}>
+            <div style={{ flex: 1, overflowY: 'auto', padding: 16, scrollbarGutter: 'stable' }}>
+              <PlatformGrid
+                contentType={contentType} selected={selectedPlatforms}
+                onChange={setSelectedPlatforms} loginStatuses={loginStatuses}
+                userProfiles={userProfiles}
+                selectedTargets={selectedTargets}
+                onTargetChange={(platformId, target) => {
+                  setSelectedTargets((prev) => {
+                    if (!target) {
+                      const next = { ...prev };
+                      delete next[platformId];
+                      return next;
+                    }
+                    return { ...prev, [platformId]: target };
+                  });
+                }}
+                targetOptions={targetOptions}
+                loadingTargets={loadingTargets}
+              />
+            </div>
+          </div>
+
+          {/* Sync status + button — always visible outside the card */}
+          {syncing && <SyncStatus statuses={statuses} />}
+
           <button
             onClick={handleSync}
-            disabled={syncing || selectedPlatforms.length === 0 || !content.trim()}
-            className="px-6 py-2.5 bg-indigo-600 text-white text-sm font-medium rounded-lg
-                       hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed
-                       transition-colors shadow-sm"
+            disabled={!canSync}
+            style={{
+              flexShrink: 0, width: '100%', padding: '13px 0', borderRadius: 10,
+              fontSize: 14, fontWeight: 600, border: 'none',
+              cursor: canSync ? 'pointer' : 'not-allowed',
+              transition: 'opacity .15s, box-shadow .15s',
+              ...(canSync
+                ? {
+                    background: 'linear-gradient(135deg, var(--c-accent) 0%, var(--c-accent-hover) 100%)',
+                    color: '#fff',
+                    boxShadow: '0 4px 14px var(--c-success-glow)',
+                  }
+                : {
+                    background: 'var(--c-elevated)',
+                    color: 'var(--c-fg-subtle)',
+                  }),
+            }}
           >
-            {syncing ? '同步中...' : `开始同步 (${selectedPlatforms.length} 个平台)`}
+            {syncButtonLabel}
           </button>
+
+          {canSync && !syncing && (
+            <p style={{ flexShrink: 0, textAlign: 'center', fontSize: 12, color: 'var(--c-fg-subtle)', margin: 0 }}>
+              {autoPublish ? '当前为自动发布模式，会自动点击各平台发布按钮。' : '当前为仅填充模式，只会打开平台并填入内容，不会自动发送。'}
+            </p>
+          )}
+
+          {!canSync && !syncing && (
+            <p style={{ flexShrink: 0, textAlign: 'center', fontSize: 12, color: 'var(--c-fg-subtle)', margin: 0 }}>
+              {content.trim().length === 0
+                ? '请先输入内容'
+                : selectedPlatforms.length === 0
+                  ? '请选择至少一个平台'
+                  : missingRequiredTargets.length > 0
+                    ? '请先选择知识星球或 Reddit 的发布目标'
+                    : '当前内容还不能开始同步'}
+            </p>
+          )}
         </div>
-      </div>
+      </main>
+      <Mascot appContext={{
+        contentType,
+        title,
+        content,
+        files,
+        activeFile,
+        selectedPlatforms,
+        loginStatuses,
+        onApplyContent: handleEditorContentChange,
+        onApplyTitle: handleEditorTitleChange,
+        onOpenFile: (fileName) => {
+          const entry = filesRef.current.find(f => f.name === fileName);
+          if (entry) handleOpenFile(entry);
+        },
+        onCreateFile: (fileName) => {
+          void createFile(fileName);
+        },
+        onRenameFile: (fileName, newFileName) => {
+          const entry = filesRef.current.find(f => f.name === fileName);
+          if (entry) {
+            void renameFile(entry, newFileName);
+          }
+        },
+        onDeleteFile: (fileName) => {
+          const entry = filesRef.current.find(f => f.name === fileName);
+          if (entry) {
+            void deleteFile(entry);
+          }
+        },
+        onSelectPlatforms: setSelectedPlatforms,
+        onToggleAutoPublish: setAutoPublish,
+        onTriggerSync: handleSync,
+        getCurrentState: () => ({
+          contentType: contentTypeRef.current,
+          title: titleRef.current,
+          content: contentRef.current,
+          files: filesRef.current,
+          activeFile: activeFileRef.current,
+          selectedPlatforms: selectedPlatformsRef.current,
+          autoPublish: autoPublishRef.current,
+        }),
+      }} />
     </div>
   );
 };

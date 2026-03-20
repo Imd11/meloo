@@ -1,5 +1,5 @@
 import { STORAGE_KEYS, SYNC_HISTORY_MAX } from './constants';
-import type { ContentType, DraftContent, SyncRecord } from './types';
+import type { ContentType, DraftContent, SyncRecord, UserProfile, PlatformTargetSelection } from './types';
 
 const get = async <T>(key: string, fallback: T): Promise<T> => {
   const result = await chrome.storage.local.get([key]);
@@ -45,3 +45,15 @@ export const saveDraft = (draft: DraftContent): Promise<void> =>
 
 export const clearDraft = (): Promise<void> =>
   set(STORAGE_KEYS.DRAFT, null);
+
+export const loadUserProfiles = (): Promise<Record<string, UserProfile>> =>
+  get(STORAGE_KEYS.USER_PROFILES, {});
+
+export const saveUserProfiles = (profiles: Record<string, UserProfile>): Promise<void> =>
+  set(STORAGE_KEYS.USER_PROFILES, profiles);
+
+export const loadPlatformTargets = (): Promise<Record<string, PlatformTargetSelection>> =>
+  get(STORAGE_KEYS.PLATFORM_TARGETS, {});
+
+export const savePlatformTargets = (targets: Record<string, PlatformTargetSelection>): Promise<void> =>
+  set(STORAGE_KEYS.PLATFORM_TARGETS, targets);

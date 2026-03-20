@@ -8,12 +8,17 @@ export const linkedinConfig: PlatformConfig = {
   cookieDomain: '.linkedin.com',
   contentTypes: ['post'],
   selectors: {
-    contentArea: 'div[data-test-id="editor-container"] div[contenteditable="true"]',
+    preClickTrigger: '[class*="share-box-feed-entry__trigger"], [class*="share-box-feed-entry__top-bar"]',
+    contentArea: 'div[role="dialog"] div[data-test-id="editor-container"] div[contenteditable="true"], div[role="dialog"] div[role="textbox"][contenteditable="true"], div[role="dialog"] div[contenteditable="true"][aria-label*="text editor" i], div[role="dialog"] div.ql-editor[contenteditable="true"], div[role="dialog"] div.editor-content[contenteditable="true"]',
     submitButton: 'button[class*="share-actions__primary-action"]',
     imageUpload: 'input[type="file"][accept*="image"]',
     loginIndicator: 'div[class*="feed-identity-module"]',
   },
   limits: { textLength: 3000, imageCount: 9 },
   steps: ['fillContent', 'uploadImages', 'submit'],
-  waitCondition: { selector: 'div[class*="feed-identity-module"]', timeoutMs: 10000 },
+  execution: {
+    mode: 'dom',
+    preserveReusableTab: true,
+  },
+  waitCondition: { selector: 'div[class*="share-box-feed-entry"]', timeoutMs: 10000 },
 };

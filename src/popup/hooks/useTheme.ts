@@ -1,0 +1,36 @@
+import { useState, useEffect } from 'react';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+const STORAGE_KEY = 'cs_theme';
+
+const applyTheme = (mode: ThemeMode) => {
+  const root = document.documentElement;
+  const effective =
+    mode === 'system'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      : mode;
+  root.setAttribute('data-theme', effective);
+};
+
+export const useTheme = () => {
+  const [mode, setMode] = useState<ThemeMode>(
+    () => (localStorage.getItem(STORAGE_KEY) as ThemeMode | null) ?? 'system'
+  );
+
+  // Apply on mount + mode change
+  useEffect(() => {
+    applyTheme(mode);
+    localStorage.setItem(STORAGE_KEY, mode);
+  }, [mode]);
+
+  // Re-apply when system preference changes (only relevant in 'system' mode)
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => { if (mode === 'system') applyTheme('system'); };
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, [mode]);
+
+  return { mode, setMode };
+};

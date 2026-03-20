@@ -6,8 +6,9 @@ export const xueqiuConfig: PlatformConfig = {
   icon: 'xueqiu.png',
   publishUrl: 'https://xueqiu.com/',
   cookieDomain: '.xueqiu.com',
-  contentTypes: ['post'],
+  contentTypes: ['post', 'article'],
   selectors: {
+    titleInput: 'div[class*="editor__title"] input',
     contentArea: 'div[class*="editor__content"] div[contenteditable="true"]',
     submitButton: 'button[class*="editor__submit"]',
     imageUpload: 'input[type="file"][accept*="image"]',
