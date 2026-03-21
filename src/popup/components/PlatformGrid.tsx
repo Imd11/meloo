@@ -3,7 +3,7 @@ import type { ContentType, PlatformTargetOption, PlatformTargetSelection, UserPr
 import type { LoginStatus } from '../hooks/usePlatformLoginStatus';
 import { usePlatforms } from '../hooks/usePlatforms';
 
-const TARGET_SLOT_WIDTH = 116;
+const TARGET_SLOT_WIDTH = 88;
 
 interface PlatformGridProps {
   contentType: ContentType;
@@ -252,14 +252,16 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
           const options = targetOptions.get(platform.id) ?? [];
           const loadingTargetOptions = loadingTargets.has(platform.id);
           const selectedTarget = selectedTargets[platform.id];
-          const targetSelectDisabled = !isSelected || !isConnected || loadingTargetOptions || options.length === 0;
-          const targetPlaceholder = loadingTargetOptions
-            ? '加载中'
-            : !isConnected
-              ? '未连接'
-              : options.length === 0
-                ? '无目标'
-                : platform.targetSelection?.placeholder ?? '选择目标';
+          const targetSelectDisabled = !isConnected || loadingTargetOptions || options.length === 0;
+          const targetPlaceholder = !isSelected
+            ? (platform.targetSelection?.placeholder ?? '选择目标')
+            : loadingTargetOptions
+              ? '加载中'
+              : !isConnected
+                ? '未连接'
+                : options.length === 0
+                  ? '无目标'
+                  : platform.targetSelection?.placeholder ?? '选择目标';
 
           return (
             <div
@@ -276,7 +278,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
               }}
               style={{
                 display: 'flex', alignItems: 'center', gap: 8, minWidth: 0,
-                padding: '1.35px 10px', borderRadius: 8, cursor: 'pointer',
+                padding: '1.35px 10px 1.35px 5px', borderRadius: 8, cursor: 'pointer',
                 textAlign: 'left', border: 'none',
                 transition: 'background .1s, outline-color .1s',
                 background: isSelected ? 'var(--c-accent-muted)' : 'var(--c-elevated)',
@@ -296,7 +298,9 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
                   <span style={{
                     fontSize: 12, fontWeight: 500, color: 'var(--c-fg)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    maxWidth: supportsTargetSelection ? 60 : 72,
+                    flexShrink: 0,
+                    minWidth: 0,
+                    maxWidth: supportsTargetSelection ? 84 : 72,
                   }}>
                     {platform.name}
                   </span>
@@ -308,7 +312,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
                     opacity: isChecking ? 0.6 : 1,
                   }} />
                   {supportsTargetSelection && (
-                    <div style={{ marginLeft: 'auto', width: TARGET_SLOT_WIDTH, flexShrink: 0 }}>
+                    <div style={{ marginLeft: 'auto', width: TARGET_SLOT_WIDTH, minWidth: 0, flexShrink: 1 }}>
                       <select
                         value={selectedTarget?.id ?? ''}
                         disabled={targetSelectDisabled}
@@ -329,12 +333,18 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
                           padding: 0,
                           border: 'none',
                           background: 'transparent',
+                          appearance: 'none',
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
                           color: isSelected ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)',
                           fontSize: 10,
                           lineHeight: 1.2,
                           cursor: targetSelectDisabled ? 'default' : 'pointer',
                           opacity: isSelected ? 1 : 0.72,
                           outline: 'none',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         <option value="">{targetPlaceholder}</option>

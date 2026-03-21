@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
 import { Mascot } from './components/Mascot';
@@ -164,6 +164,8 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
 
 // ── App ───────────────────────────────────────────────────────────────────
 
+const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/icon-128.png');
+
 export const App: React.FC = () => {
   const [contentType, setContentType] = useState<ContentType>('post');
   const [title, setTitle] = useState('');
@@ -175,6 +177,13 @@ export const App: React.FC = () => {
   const [selectedTargets, setSelectedTargets] = useState<Record<string, PlatformTargetSelection>>({});
   const [autoPublish, setAutoPublish] = useState(false);
   const [markdownMode, setMarkdownMode] = useState(false);
+  const visibleTargetPlatformIds = useMemo(
+    () =>
+      allPlatformConfigs
+        .filter((platform) => platform.contentTypes.includes(contentType) && platform.targetSelection)
+        .map((platform) => platform.id),
+    [contentType],
+  );
 
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const filesRef = useRef<FileEntry[]>([]);
@@ -217,12 +226,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setSelectedTargets((prev) => {
+      const keepIds = new Set([...selectedPlatforms, ...visibleTargetPlatformIds]);
       const next = Object.fromEntries(
-        Object.entries(prev).filter(([platformId]) => selectedPlatforms.includes(platformId)),
+        Object.entries(prev).filter(([platformId]) => keepIds.has(platformId)),
       ) as Record<string, PlatformTargetSelection>;
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
-  }, [selectedPlatforms]);
+  }, [selectedPlatforms, visibleTargetPlatformIds]);
 
   useEffect(() => {
     activeFileRef.current = activeFile;
@@ -261,14 +271,18 @@ export const App: React.FC = () => {
   const { syncing, statuses, startSync } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
   const userProfiles = useUserProfiles(loginStatuses);
-  const { targetOptions, loadingTargets } = usePlatformTargets(loginStatuses, selectedPlatforms);
+  const targetFetchPlatformIds = useMemo(
+    () => Array.from(new Set([...selectedPlatforms, ...visibleTargetPlatformIds])),
+    [selectedPlatforms, visibleTargetPlatformIds],
+  );
+  const { targetOptions, loadingTargets } = usePlatformTargets(loginStatuses, targetFetchPlatformIds);
 
   useEffect(() => {
     setSelectedTargets((prev) => {
       let changed = false;
       const next = { ...prev };
 
-      selectedPlatforms.forEach((platformId) => {
+      visibleTargetPlatformIds.forEach((platformId) => {
         const config = allPlatformConfigs.find((platform) => platform.id === platformId);
         if (!config?.targetSelection?.required) return;
 
@@ -285,7 +299,7 @@ export const App: React.FC = () => {
 
       return changed ? next : prev;
     });
-  }, [selectedPlatforms, targetOptions]);
+  }, [targetOptions, visibleTargetPlatformIds]);
 
   const requiredTargetPlatformIds = selectedPlatforms.filter((platformId) => {
     const config = allPlatformConfigs.find((platform) => platform.id === platformId);
@@ -353,12 +367,17 @@ export const App: React.FC = () => {
         }}>
           {/* Logo */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{
-              width: 30, height: 30, borderRadius: 8, flexShrink: 0,
-              background: 'linear-gradient(135deg,var(--c-accent),var(--c-accent-hover))',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 14, fontWeight: 700, color: '#fff',
-            }}>C</div>
+            <img
+              src={APP_LOGO_URL}
+              alt="Meloo"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                flexShrink: 0,
+                display: 'block',
+              }}
+            />
             <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-fg)' }}>Meloo</span>
             <span style={{
               fontSize: 11, color: 'var(--c-fg-subtle)',

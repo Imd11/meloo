@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meloo",
-  "description": "One-click content distribution to 27+ social platforms",
+  "description": "面向文字创作者的多平台内容适配与分发工作台",
   "version": "0.1.0",
   "icons": {
     "16": "assets/icons/icon-16.png",
@@ -15,6 +15,6 @@
     "service_worker": "scripts/background.js",
     "type": "module"
   },
-  "permissions": ["activeTab", "storage", "tabs", "scripting", "cookies", "debugger"],
+  "permissions": ["storage", "tabs", "scripting", "cookies"],
   "host_permissions": ["<all_urls>"]
 }

@@ -6,7 +6,7 @@ import { targetFetchers } from '../targetFetchers';
 
 export const usePlatformTargets = (
   loginStatuses: Map<string, LoginStatus>,
-  selectedPlatformIds: readonly string[],
+  platformIds: readonly string[],
 ): {
   targetOptions: Map<string, PlatformTargetOption[]>;
   loadingTargets: Set<string>;
@@ -35,7 +35,7 @@ export const usePlatformTargets = (
 
     const run = async () => {
       const eligiblePlatforms = allPlatformConfigs.filter((config) =>
-        selectedPlatformIds.includes(config.id)
+        platformIds.includes(config.id)
         && !!config.targetSelection
         && loginStatuses.get(config.id) === 'connected',
       );
@@ -78,7 +78,7 @@ export const usePlatformTargets = (
     return () => {
       cancelled = true;
     };
-  }, [loginStatuses, selectedPlatformIds, targetOptions, refreshKey]);
+  }, [loginStatuses, platformIds, targetOptions, refreshKey]);
 
   return { targetOptions, loadingTargets, refreshTargets };
 };

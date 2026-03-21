@@ -24,11 +24,10 @@ Last updated: manual testing log from current debugging session.
 
 ## Newly Added: Unverified
 
-- Brunch Story
-
 ## Blocked / Deferred
 
 - Naver Blog
+- Brunch Story
 
 ## Article / Long-form Verified
 
@@ -47,3 +46,4 @@ Last updated: manual testing log from current debugging session.
 - `Facebook` current symptom: text + image not yet working.
 - `Instagram` current symptom: text + image not yet working.
 - `Naver Blog` deferred: account registration/setup issue blocked testing.
+- `Brunch Story` deferred: writer account application submitted, waiting for approval.

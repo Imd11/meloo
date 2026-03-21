@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Meloo Privacy Policy</title>
+    <meta
+      name="description"
+      content="Privacy Policy for Meloo, a Chrome extension for multi-platform content distribution."
+    />
+    <style>
+      :root {
+        --bg: #f5f7fb;
+        --card: #ffffff;
+        --text: #152033;
+        --muted: #5b677a;
+        --line: #d8e0ee;
+        --accent: #1d4ed8;
+        --accent-2: #0f766e;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background:
+          radial-gradient(circle at top right, rgba(29, 78, 216, 0.1), transparent 24rem),
+          radial-gradient(circle at top left, rgba(15, 118, 110, 0.08), transparent 22rem),
+          var(--bg);
+        color: var(--text);
+      }
+
+      .wrap {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 48px 20px 72px;
+      }
+
+      .hero {
+        margin-bottom: 24px;
+      }
+
+      .eyebrow {
+        display: inline-block;
+        padding: 6px 10px;
+        border-radius: 999px;
+        background: rgba(29, 78, 216, 0.08);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+
+      h1 {
+        margin: 14px 0 10px;
+        font-size: clamp(34px, 5vw, 54px);
+        line-height: 1.02;
+      }
+
+      .sub {
+        max-width: 760px;
+        color: var(--muted);
+        font-size: 17px;
+        line-height: 1.65;
+      }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        box-shadow: 0 18px 50px rgba(22, 31, 53, 0.06);
+        padding: 28px 24px;
+      }
+
+      h2 {
+        margin: 28px 0 12px;
+        font-size: 22px;
+      }
+
+      h2:first-child {
+        margin-top: 0;
+      }
+
+      p {
+        margin: 0 0 14px;
+        color: var(--muted);
+        line-height: 1.72;
+      }
+
+      ul {
+        margin: 0 0 14px;
+        padding-left: 20px;
+        color: var(--muted);
+      }
+
+      li {
+        margin: 0 0 8px;
+        line-height: 1.68;
+      }
+
+      .meta {
+        margin-top: 18px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <section class="hero">
+        <span class="eyebrow">MELLO PRIVACY</span>
+        <h1>Meloo Privacy Policy</h1>
+        <p class="sub">
+          Meloo is a Chrome extension for multi-platform content distribution. This page explains what data Meloo
+          processes, why it is processed, where it is stored, and whether it is shared.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Overview</h2>
+        <p>
+          Meloo helps users prepare content once, then open supported publishing pages, fill content, upload assets,
+          and assist with publishing across multiple platforms.
+        </p>
+
+        <h2>What Meloo Processes</h2>
+        <ul>
+          <li>Content entered by the user, including titles, body text, images, and media selected for publishing</li>
+          <li>Draft data saved locally by the extension</li>
+          <li>User-selected target platforms and destinations such as subreddit or group selections</li>
+          <li>Limited account profile information retrieved from supported platforms, such as username and avatar</li>
+          <li>Authentication-related browser cookies only to determine login state or perform user-requested actions</li>
+          <li>Web page content from URLs the user explicitly asks Meloo to import</li>
+          <li>Tab URLs and page state needed to open, reuse, and control publishing tabs</li>
+        </ul>
+
+        <h2>How Meloo Uses Data</h2>
+        <ul>
+          <li>Importing content from a URL the user provides</li>
+          <li>Checking whether the user is logged in to a supported platform</li>
+          <li>Showing the user's connected account identity inside the extension</li>
+          <li>Loading platform-specific publishing targets when required</li>
+          <li>Filling publishing forms on supported sites</li>
+          <li>Uploading images or media selected by the user</li>
+          <li>Helping the user publish or auto-publish content when explicitly requested</li>
+          <li>Saving drafts and sync history locally on the user's device</li>
+        </ul>
+
+        <h2>Data Storage</h2>
+        <p>
+          Meloo primarily stores working data locally on the user's device, including extension state in
+          <code>chrome.storage.local</code>, local browser storage, and extension-local IndexedDB data.
+        </p>
+
+        <h2>Data Sharing</h2>
+        <p>
+          Meloo does not send user data to a Meloo-operated backend server. Data is sent only when required to provide
+          user-facing functionality, including requests to supported platform domains and certain remote image handling
+          flows.
+        </p>
+        <p>Meloo does not sell user data to third parties.</p>
+
+        <h2>Cookies and Authentication Data</h2>
+        <p>
+          Meloo may read authentication-related cookies from supported platform domains to determine login state, fetch
+          the user's own profile metadata, load publishing target lists, and complete publishing actions the user has
+          explicitly initiated.
+        </p>
+
+        <h2>Browsing Activity</h2>
+        <p>
+          Meloo may access page content, page URLs, and supported publishing pages only to the extent necessary for
+          features the user explicitly uses, such as importing content, opening a supported publishing backend, filling
+          a publishing form, uploading assets, and confirming a publish result.
+        </p>
+
+        <h2>User Control</h2>
+        <ul>
+          <li>Users choose whether to import a page</li>
+          <li>Users choose which platforms to connect and publish to</li>
+          <li>Users choose whether to use fill-only mode or auto-publish mode</li>
+          <li>Users can remove the extension at any time</li>
+        </ul>
+
+        <h2>Security and Retention</h2>
+        <p>
+          Locally saved drafts, sync history, and cached metadata remain on the user's device until they are
+          overwritten, cleared, or the extension is removed. Meloo uses HTTPS requests where platform workflows require
+          network communication.
+        </p>
+
+        <h2>Changes</h2>
+        <p>This privacy policy may be updated as the product evolves. The latest published version should be used in the Chrome Web Store listing.</p>
+
+        <div class="meta">
+          Last updated: March 21, 2026
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
