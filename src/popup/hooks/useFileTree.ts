@@ -26,8 +26,14 @@ async function readMdFiles(dir: FileSystemDirectoryHandle): Promise<FileEntry[]>
     if (handle.kind === 'file' && name.endsWith('.md')) {
       const fileHandle = handle as FileSystemFileHandle;
       promises.push(
-        fileHandle.getFile().then((f) => {
-          entries.push({ name, handle: fileHandle, lastModified: f.lastModified });
+        fileHandle.getFile().then(async (f) => {
+          const rawContent = await f.text();
+          entries.push({
+            name,
+            handle: fileHandle,
+            lastModified: f.lastModified,
+            parsedTitle: parseFrontmatterTitle(rawContent) ?? undefined,
+          });
         })
       );
     }
@@ -296,12 +302,18 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         const file = await entry.handle.getFile();
         const rawContent = await file.text();
         const parsed = parseDocument(rawContent, entry.name);
-        setActiveFile({
+        const nextEntry = {
           ...entry,
           lastModified: file.lastModified,
           parsedTitle: parsed.title,
           frontmatter: parsed.frontmatter,
+        };
+        setActiveFile({
+          ...nextEntry,
         });
+        setFiles((prev) =>
+          prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
+        );
         onExternalChangeRef.current?.(parsed.body, parsed.title);
       } catch (e) {
         setError(e instanceof Error ? e.message : '打开文件失败');
@@ -410,7 +422,8 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         );
 
         if (activeFileRef.current?.name === entry.name) {
-          setActiveFile(newEntry);
+          const parsedTitle = parseFrontmatterTitle(content) ?? undefined;
+          setActiveFile({ ...newEntry, parsedTitle });
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : '重命名失败');

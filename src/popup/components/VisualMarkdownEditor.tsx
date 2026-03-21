@@ -94,6 +94,42 @@ const BLOCK_PLACEHOLDER = '输入正文，或者输入 / 调出块命令';
 const FLOATING_MENU_MARGIN = 12;
 const FLOATING_MENU_MAX_HEIGHT = 420;
 
+const getHandleTop = (block: MarkdownBlock): number => {
+  switch (block.type) {
+    case 'divider':
+      return 3;
+    case 'code-block':
+    case 'raw-markdown':
+      return 10;
+    default:
+      return 9;
+  }
+};
+
+const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      document.body.removeChild(textarea);
+    }
+  }
+};
+
 const slugify = (value: string): string => value.toLowerCase().replace(/\s+/g, '-');
 
 const getBlockIdFromNode = (node: Node | null): string | null => {
@@ -140,6 +176,7 @@ interface EditableBlockProps {
   handleVisible: boolean;
   handleHighlighted: boolean;
   isActive: boolean;
+  onHandleMouseDown: (blockId: string) => void;
   onHandleClick: (blockId: string, rect: DOMRect) => void;
   onInputHtml: (blockId: string, html: string) => void;
   onMaybeTriggerSlash: (blockId: string, plainText: string, rect: DOMRect) => void;
@@ -155,6 +192,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   handleVisible,
   handleHighlighted,
   isActive,
+  onHandleMouseDown,
   onHandleClick,
   onInputHtml,
   onMaybeTriggerSlash,
@@ -163,7 +201,10 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   registerRef,
 }) => {
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const copyResetTimerRef = useRef<number | null>(null);
   const [isHandleHovered, setIsHandleHovered] = useState(false);
+  const [isCodeBlockHovered, setIsCodeBlockHovered] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const blockMarkdown = useMemo(() => serializeBlockToMarkdown(block), [block]);
   const blockHtml = useMemo(() => {
     if (block.type === 'raw-markdown') {
@@ -190,6 +231,14 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
     }
   }, [block.type, blockHtml, block]);
 
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
+
   const emptyBlock =
     (block.type === 'paragraph' && block.text.trim().length === 0) ||
     (block.type === 'heading' && block.text.trim().length === 0) ||
@@ -214,7 +263,10 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
       <button
         type="button"
         aria-label="Block actions"
-        onMouseDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          onHandleMouseDown(block.id);
+        }}
         onMouseEnter={() => setIsHandleHovered(true)}
         onMouseLeave={() => setIsHandleHovered(false)}
         onClick={(event) => {
@@ -224,7 +276,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
         style={{
           position: 'absolute',
           left: 0,
-          top: block.type === 'divider' ? 3 : 5,
+          top: getHandleTop(block),
           width: 20,
           height: 24,
           border: 'none',
@@ -237,8 +289,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
           justifyContent: 'center',
           opacity: handleVisible ? 0.74 : 0,
           pointerEvents: handleVisible ? 'auto' : 'none',
-          boxShadow: handleHighlighted || isHandleHovered ? 'inset 0 0 0 1px var(--c-border)' : 'none',
-          transition: 'opacity .14s ease, background .14s ease, color .14s ease, box-shadow .14s ease',
+          transition: 'opacity .14s ease, background .14s ease, color .14s ease',
         }}
       >
         <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor">
@@ -258,7 +309,6 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             borderRadius: 12,
             background: isActive ? 'var(--c-elevated)' : 'transparent',
             boxShadow: isActive ? 'inset 0 0 0 1px color-mix(in srgb, var(--c-brand) 34%, var(--c-border))' : 'none',
-            transition: 'background .14s ease, box-shadow .14s ease',
           }}
         >
           <div
@@ -269,12 +319,17 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
         </div>
       ) : (
         <div
+          onMouseEnter={() => {
+            if (block.type === 'code-block') setIsCodeBlockHovered(true);
+          }}
+          onMouseLeave={() => {
+            if (block.type === 'code-block') setIsCodeBlockHovered(false);
+          }}
           style={{
             position: 'relative',
             borderRadius: 12,
             background: isActive ? 'var(--c-elevated)' : 'transparent',
             boxShadow: isActive ? 'inset 0 0 0 1px color-mix(in srgb, var(--c-brand) 34%, var(--c-border))' : 'none',
-            transition: 'background .14s ease, box-shadow .14s ease',
           }}
         >
           {showPlaceholder && emptyBlock && (
@@ -291,6 +346,67 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             >
               {placeholder}
             </div>
+          )}
+
+          {block.type === 'code-block' && (
+            <button
+              type="button"
+              aria-label="复制代码"
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+
+                if (copyResetTimerRef.current !== null) {
+                  window.clearTimeout(copyResetTimerRef.current);
+                }
+
+                const ok = await copyTextToClipboard(block.code);
+                setCopyState(ok ? 'copied' : 'failed');
+                copyResetTimerRef.current = window.setTimeout(() => {
+                  setCopyState('idle');
+                  copyResetTimerRef.current = null;
+                }, 1400);
+              }}
+              style={{
+                position: 'absolute',
+                top: 8,
+                right: 8,
+                zIndex: 3,
+                display: 'grid',
+                placeItems: 'center',
+                width: 32,
+                height: 32,
+                border: 'none',
+                borderRadius: 8,
+                background: 'transparent',
+                color:
+                  copyState === 'copied'
+                    ? 'var(--c-accent-fg)'
+                    : copyState === 'failed'
+                      ? 'var(--c-danger)'
+                      : 'var(--c-fg-muted)',
+                cursor: 'pointer',
+                opacity: isCodeBlockHovered || copyState !== 'idle' ? 1 : 0,
+                pointerEvents: isCodeBlockHovered || copyState !== 'idle' ? 'auto' : 'none',
+                transform: isCodeBlockHovered || copyState !== 'idle' ? 'translateY(0)' : 'translateY(-2px)',
+                transition: 'opacity .15s ease, transform .15s ease, color .15s ease',
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                {copyState === 'copied' ? (
+                  <path d="M20 6 9 17l-5-5" />
+                ) : (
+                  <>
+                    <rect x="9" y="9" width="11" height="11" rx="2" />
+                    <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
+                  </>
+                )}
+              </svg>
+            </button>
           )}
 
           <div
@@ -371,10 +487,12 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<string, HTMLDivElement>());
   const lastSerializedRef = useRef(content);
+  const selectionInProgressRef = useRef(false);
   const [blocks, setBlocks] = useState<MarkdownBlock[]>(() => ensureBlocksNotEmpty(parseMarkdownToBlocks(content)));
   const blocksRef = useRef(blocks);
   const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
   const [hoveredTurnInto, setHoveredTurnInto] = useState<TurnIntoAction | null>(null);
+  const [pendingMenuBlockId, setPendingMenuBlockId] = useState<string | null>(null);
   const [menuState, setMenuState] = useState<MenuState | null>(null);
   const [inlineBubble, setInlineBubble] = useState<InlineBubbleState | null>(null);
   const [slashState, setSlashState] = useState<SlashState | null>(null);
@@ -386,6 +504,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   useEffect(() => {
     if (content === lastSerializedRef.current) return;
     const nextBlocks = ensureBlocksNotEmpty(parseMarkdownToBlocks(content));
+    lastSerializedRef.current = content;
     blocksRef.current = nextBlocks;
     setBlocks(nextBlocks);
   }, [content]);
@@ -592,44 +711,75 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     [applySlashCommand, runInlineAction, slashState]
   );
 
+  const updateInlineBubbleFromSelection = useCallback((): void => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !rootRef.current) {
+      setInlineBubble(null);
+      return;
+    }
+
+    const anchorBlockId = getBlockIdFromNode(selection.anchorNode);
+    const focusBlockId = getBlockIdFromNode(selection.focusNode);
+
+    if (!anchorBlockId || anchorBlockId !== focusBlockId) {
+      setInlineBubble(null);
+      return;
+    }
+
+    const range = selection.getRangeAt(0);
+    if (!rootRef.current.contains(range.commonAncestorContainer)) {
+      setInlineBubble(null);
+      return;
+    }
+
+    const rect = range.getBoundingClientRect();
+    if (!rect.width && !rect.height) {
+      setInlineBubble(null);
+      return;
+    }
+
+    setInlineBubble({
+      blockId: anchorBlockId,
+      top: rect.top - 46,
+      left: rect.left + rect.width / 2,
+    });
+  }, []);
+
   useEffect(() => {
     const handleSelectionChange = (): void => {
-      const selection = document.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !rootRef.current) {
+      if (selectionInProgressRef.current) {
         setInlineBubble(null);
         return;
       }
 
-      const anchorBlockId = getBlockIdFromNode(selection.anchorNode);
-      const focusBlockId = getBlockIdFromNode(selection.focusNode);
-
-      if (!anchorBlockId || anchorBlockId !== focusBlockId) {
-        setInlineBubble(null);
-        return;
-      }
-
-      const range = selection.getRangeAt(0);
-      if (!rootRef.current.contains(range.commonAncestorContainer)) {
-        setInlineBubble(null);
-        return;
-      }
-
-      const rect = range.getBoundingClientRect();
-      if (!rect.width && !rect.height) {
-        setInlineBubble(null);
-        return;
-      }
-
-      setInlineBubble({
-        blockId: anchorBlockId,
-        top: rect.top - 46,
-        left: rect.left + rect.width / 2,
-      });
+      updateInlineBubbleFromSelection();
     };
 
+    const handleMouseDown = (event: MouseEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (!rootRef.current?.contains(target) || target?.closest('[data-md-floating]')) {
+        return;
+      }
+
+      selectionInProgressRef.current = true;
+      setInlineBubble(null);
+    };
+
+    const handleMouseUp = (): void => {
+      if (!selectionInProgressRef.current) return;
+      selectionInProgressRef.current = false;
+      requestAnimationFrame(() => updateInlineBubbleFromSelection());
+    };
+
+    document.addEventListener('mousedown', handleMouseDown, true);
+    document.addEventListener('mouseup', handleMouseUp, true);
     document.addEventListener('selectionchange', handleSelectionChange);
-    return () => document.removeEventListener('selectionchange', handleSelectionChange);
-  }, []);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown, true);
+      document.removeEventListener('mouseup', handleMouseUp, true);
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [updateInlineBubbleFromSelection]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent): void => {
@@ -637,6 +787,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       if (target?.closest('[data-md-floating]')) return;
       setMenuState(null);
       setSlashState(null);
+      setPendingMenuBlockId(null);
     };
 
     document.addEventListener('mousedown', handlePointerDown);
@@ -647,21 +798,27 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const openMenuForBlock = useCallback((blockId: string, rect: DOMRect) => {
     const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
-    const estimatedHeight = FLOATING_MENU_MAX_HEIGHT;
-    const preferredTop = rect.bottom + 6;
-    const top =
-      preferredTop + estimatedHeight <= viewportHeight - FLOATING_MENU_MARGIN
-        ? preferredTop
-        : Math.max(FLOATING_MENU_MARGIN, rect.top - estimatedHeight + rect.height);
-    const left = Math.min(rect.left, viewportWidth - 220 - FLOATING_MENU_MARGIN);
-    const maxHeight = Math.max(180, viewportHeight - top - FLOATING_MENU_MARGIN);
+    const menuWidth = 220;
+    const maxHeight = Math.min(
+      FLOATING_MENU_MAX_HEIGHT,
+      Math.max(180, viewportHeight - FLOATING_MENU_MARGIN * 2)
+    );
+    const anchorCenterY = rect.top + rect.height / 2;
+    const minCenterY = FLOATING_MENU_MARGIN + maxHeight / 2;
+    const maxCenterY = viewportHeight - FLOATING_MENU_MARGIN - maxHeight / 2;
+    const top = Math.min(Math.max(anchorCenterY, minCenterY), maxCenterY);
+    const left = Math.max(
+      FLOATING_MENU_MARGIN,
+      Math.min(rect.left - menuWidth - 10, viewportWidth - menuWidth - FLOATING_MENU_MARGIN)
+    );
 
     setMenuState({
       blockId,
       top,
-      left: Math.max(FLOATING_MENU_MARGIN, left),
+      left,
       maxHeight,
     });
+    setPendingMenuBlockId(null);
   }, []);
 
   return (
@@ -679,9 +836,14 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           block={block}
           placeholder={placeholder}
           showPlaceholder={blocks.length === 1}
-          handleVisible={hoveredBlockId === block.id || menuState?.blockId === block.id}
-          handleHighlighted={menuState?.blockId === block.id}
-          isActive={menuState?.blockId === block.id}
+          handleVisible={
+            hoveredBlockId === block.id ||
+            menuState?.blockId === block.id ||
+            pendingMenuBlockId === block.id
+          }
+          handleHighlighted={menuState?.blockId === block.id || pendingMenuBlockId === block.id}
+          isActive={menuState?.blockId === block.id || pendingMenuBlockId === block.id}
+          onHandleMouseDown={setPendingMenuBlockId}
           onHoverChange={setHoveredBlockId}
           registerRef={(blockId, node) => {
             if (node) {
@@ -706,6 +868,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             position: 'fixed',
             top: menuState.top,
             left: menuState.left,
+            transform: 'translateY(-50%)',
             zIndex: 120,
             width: 220,
             padding: 6,

@@ -31,7 +31,8 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, onOpen, onDelete, 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const displayName = entry.name.replace(/\.md$/, '');
+  const fileName = entry.name.replace(/\.md$/, '');
+  const displayName = entry.parsedTitle?.trim() || fileName;
 
   useEffect(() => {
     if (isRenaming && renameInputRef.current) {
@@ -42,13 +43,13 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, onOpen, onDelete, 
 
   const startRename = () => {
     setMenuOpen(false);
-    setRenameValue(displayName);
+    setRenameValue(fileName);
     setIsRenaming(true);
   };
 
   const commitRename = (nextValue = renameValue) => {
     const trimmed = nextValue.trim();
-    if (trimmed && trimmed !== displayName) onRename(trimmed);
+    if (trimmed && trimmed !== fileName) onRename(trimmed);
     setIsRenaming(false);
   };
 

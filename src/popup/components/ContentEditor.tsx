@@ -26,10 +26,10 @@ const LIMITS: Record<ContentType, number> = {
   podcast: 1000,
 };
 
-const MODE_OPTIONS: Array<{ value: ArticleEditorMode; label: string; description: string }> = [
-  { value: 'visual', label: 'Visual', description: '块视图编辑' },
-  { value: 'source', label: 'Source', description: 'Markdown 源码' },
-];
+const MODE_META: Record<ArticleEditorMode, { label: string; nextLabel: string }> = {
+  visual: { label: 'Visual', nextLabel: 'Source' },
+  source: { label: 'Source', nextLabel: 'Visual' },
+};
 
 export const ContentEditor: React.FC<ContentEditorProps> = ({
   contentType,
@@ -46,10 +46,11 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
 }) => {
   const showTitle = contentType === 'article' || contentType === 'podcast';
   const limit = LIMITS[contentType];
-  const remaining = limit - content.length;
-  const nearLimit = remaining < limit * 0.1;
+  const currentLength = content.length;
+  const nearLimit = currentLength > limit * 0.9;
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [articleMode, setArticleMode] = useState<ArticleEditorMode>('visual');
+  const nextArticleMode: ArticleEditorMode = articleMode === 'visual' ? 'source' : 'visual';
 
   useEffect(() => {
     if (contentType !== 'article') {
@@ -119,7 +120,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
           zIndex: 1,
           width: '100%',
           minHeight: contentType === 'article' ? 360 : 220,
-          padding: '14px 18px 52px',
+          padding: '14px 18px 18px',
           background: 'transparent',
           border: 'none',
           color: 'var(--c-fg)',
@@ -166,70 +167,8 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         />
       )}
 
-      <div style={{ position: 'relative' }}>
+      <div>
         {renderEditorBody()}
-
-        <div
-          style={{
-            position: 'absolute',
-            right: 14,
-            bottom: 10,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            zIndex: 4,
-          }}
-        >
-          <span
-            style={{
-              fontSize: 11,
-              fontVariantNumeric: 'tabular-nums',
-              pointerEvents: 'none',
-              color: nearLimit ? 'var(--c-danger)' : 'var(--c-fg-subtle)',
-              background: 'color-mix(in srgb, var(--c-surface) 84%, transparent)',
-              padding: '2px 6px',
-              borderRadius: 999,
-            }}
-          >
-            {remaining.toLocaleString()}
-          </span>
-
-          {contentType === 'article' && (
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                padding: 4,
-                background: 'color-mix(in srgb, var(--c-surface) 90%, var(--c-elevated))',
-                border: '1px solid var(--c-border)',
-                borderRadius: 999,
-                boxShadow: '0 8px 24px var(--c-shadow-sm)',
-              }}
-            >
-              {MODE_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setArticleMode(option.value)}
-                  title={option.description}
-                  style={{
-                    border: 'none',
-                    borderRadius: 999,
-                    background: articleMode === option.value ? 'var(--c-accent)' : 'transparent',
-                    color: articleMode === option.value ? '#fff' : 'var(--c-fg-muted)',
-                    padding: '6px 12px',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
 
       <div
@@ -237,39 +176,122 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
           padding: '10px 14px',
           borderTop: '1px solid var(--c-border-subtle)',
           display: 'flex',
-          alignItems: 'flex-start',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
           gap: 12,
           flexWrap: 'wrap',
         }}
       >
-        {contentType === 'article' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>封面</div>
-            <MediaUploader
-              type="image"
-              dataUrls={coverImageDataUrl ? [coverImageDataUrl] : []}
-              onChange={(urls) => onCoverImageChange(urls[0])}
-              maxCount={1}
-              emptyLabel="封面"
-            />
-          </div>
-        )}
-        {contentType !== 'podcast' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>
-              {contentType === 'article' ? '正文图片' : '图片'}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+            flexWrap: 'wrap',
+            flex: '1 1 auto',
+          }}
+        >
+          {contentType === 'article' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>封面</div>
+              <MediaUploader
+                type="image"
+                dataUrls={coverImageDataUrl ? [coverImageDataUrl] : []}
+                onChange={(urls) => onCoverImageChange(urls[0])}
+                maxCount={1}
+                emptyLabel="封面"
+              />
             </div>
-            <MediaUploader type="image" dataUrls={imageDataUrls} onChange={onImagesChange} maxCount={9} />
-          </div>
-        )}
-        {contentType === 'podcast' && (
-          <MediaUploader
-            type="audio"
-            dataUrls={audioDataUrl ? [audioDataUrl] : []}
-            onChange={(urls) => onAudioChange(urls[0])}
-            maxCount={1}
-          />
-        )}
+          )}
+          {contentType !== 'podcast' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>
+                {contentType === 'article' ? '正文图片' : '图片'}
+              </div>
+              <MediaUploader type="image" dataUrls={imageDataUrls} onChange={onImagesChange} maxCount={9} />
+            </div>
+          )}
+          {contentType === 'podcast' && (
+            <MediaUploader
+              type="audio"
+              dataUrls={audioDataUrl ? [audioDataUrl] : []}
+              onChange={(urls) => onAudioChange(urls[0])}
+              maxCount={1}
+            />
+          )}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            marginLeft: 'auto',
+          }}
+        >
+          <span
+            style={{
+              fontSize: 11,
+              fontVariantNumeric: 'tabular-nums',
+              color: nearLimit ? 'var(--c-danger)' : 'var(--c-fg-subtle)',
+              background: 'color-mix(in srgb, var(--c-surface) 84%, transparent)',
+              padding: '2px 6px',
+              borderRadius: 999,
+            }}
+          >
+            {currentLength.toLocaleString()}
+          </span>
+
+          {contentType === 'article' && (
+            <button
+              type="button"
+              onClick={() => setArticleMode(nextArticleMode)}
+              title={`切换到 ${MODE_META[articleMode].nextLabel}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                minHeight: 34,
+                padding: '0 12px',
+                background: 'color-mix(in srgb, var(--c-canvas) 84%, var(--c-surface))',
+                border: '1px solid var(--c-border)',
+                borderRadius: 999,
+                color: 'var(--c-fg)',
+                cursor: 'pointer',
+                boxShadow: '0 1px 0 color-mix(in srgb, var(--c-canvas) 50%, transparent)',
+              }}
+            >
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 18,
+                  height: 18,
+                  borderRadius: 999,
+                  background: 'var(--c-elevated)',
+                  color: 'var(--c-fg-muted)',
+                  flexShrink: 0,
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M7 7h10" />
+                  <path d="M7 12h6" />
+                  <path d="M17 17H7" />
+                </svg>
+              </span>
+              <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.01em' }}>
+                {MODE_META[articleMode].label}
+              </span>
+              <span style={{ color: 'var(--c-fg-subtle)', display: 'inline-flex', alignItems: 'center' }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M5 12h14" />
+                  <path d="m13 6 6 6-6 6" />
+                </svg>
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
