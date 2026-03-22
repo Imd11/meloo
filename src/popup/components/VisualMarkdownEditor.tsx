@@ -59,6 +59,11 @@ interface SlashState {
   selectedIndex: number;
 }
 
+interface PendingFocusTarget {
+  blockId: string;
+  placement: 'start' | 'end';
+}
+
 const TURN_INTO_OPTIONS: TurnIntoOption[] = [
   { label: 'Text', value: 'paragraph', description: '普通正文段落', aliases: ['text', 'p'] },
   { label: 'Heading 1', value: 'heading-1', description: '一级标题', aliases: ['h1', 'heading1'] },
@@ -128,6 +133,86 @@ const copyTextToClipboard = async (text: string): Promise<boolean> => {
       document.body.removeChild(textarea);
     }
   }
+};
+
+const createEditorBlockId = (): string =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `block-${Math.random().toString(36).slice(2, 11)}`;
+
+const isTextEditableBlock = (
+  block: MarkdownBlock
+): block is Extract<MarkdownBlock, { type: 'paragraph' | 'heading' | 'blockquote' | 'code-block' | 'raw-markdown' }> =>
+  block.type === 'paragraph' ||
+  block.type === 'heading' ||
+  block.type === 'blockquote' ||
+  block.type === 'code-block' ||
+  block.type === 'raw-markdown';
+
+const getTextEditableValue = (block: Extract<MarkdownBlock, { type: 'paragraph' | 'heading' | 'blockquote' | 'code-block' | 'raw-markdown' }>): string => {
+  switch (block.type) {
+    case 'paragraph':
+    case 'heading':
+    case 'blockquote':
+      return block.text;
+    case 'code-block':
+      return block.code;
+    case 'raw-markdown':
+      return block.raw;
+  }
+};
+
+const setTextEditableValue = (
+  block: Extract<MarkdownBlock, { type: 'paragraph' | 'heading' | 'blockquote' | 'code-block' | 'raw-markdown' }>,
+  value: string
+): MarkdownBlock => {
+  switch (block.type) {
+    case 'paragraph':
+      return { ...block, text: value };
+    case 'heading':
+      return { ...block, text: value };
+    case 'blockquote':
+      return { ...block, text: value };
+    case 'code-block':
+      return { ...block, code: value };
+    case 'raw-markdown':
+      return { ...block, raw: value };
+  }
+};
+
+const getSelectionOffsetsWithin = (
+  root: HTMLElement
+): { start: number; end: number; collapsed: boolean } | null => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+
+  const measureOffset = (container: Node, offset: number): number => {
+    const measuringRange = document.createRange();
+    measuringRange.selectNodeContents(root);
+    measuringRange.setEnd(container, offset);
+    return measuringRange.toString().length;
+  };
+
+  return {
+    start: measureOffset(range.startContainer, range.startOffset),
+    end: measureOffset(range.endContainer, range.endOffset),
+    collapsed: selection.isCollapsed,
+  };
+};
+
+const focusBlockBoundary = (node: HTMLElement, placement: 'start' | 'end'): void => {
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  range.collapse(placement === 'start');
+  selection.removeAllRanges();
+  selection.addRange(range);
+  node.focus();
 };
 
 const slugify = (value: string): string => value.toLowerCase().replace(/\s+/g, '-');
@@ -309,6 +394,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             borderRadius: 12,
             background: isActive ? 'var(--c-elevated)' : 'transparent',
             boxShadow: isActive ? 'inset 0 0 0 1px color-mix(in srgb, var(--c-brand) 34%, var(--c-border))' : 'none',
+            transition: 'background .12s ease-out, box-shadow .12s ease-out',
           }}
         >
           <div
@@ -330,6 +416,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             borderRadius: 12,
             background: isActive ? 'var(--c-elevated)' : 'transparent',
             boxShadow: isActive ? 'inset 0 0 0 1px color-mix(in srgb, var(--c-brand) 34%, var(--c-border))' : 'none',
+            transition: 'background .12s ease-out, box-shadow .12s ease-out',
           }}
         >
           {showPlaceholder && emptyBlock && (
@@ -493,7 +580,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
   const [hoveredTurnInto, setHoveredTurnInto] = useState<TurnIntoAction | null>(null);
   const [pendingMenuBlockId, setPendingMenuBlockId] = useState<string | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<PendingFocusTarget | null>(null);
   const [menuState, setMenuState] = useState<MenuState | null>(null);
+  const [menuVisible, setMenuVisible] = useState(false);
   const [inlineBubble, setInlineBubble] = useState<InlineBubbleState | null>(null);
   const [slashState, setSlashState] = useState<SlashState | null>(null);
 
@@ -508,6 +597,31 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     blocksRef.current = nextBlocks;
     setBlocks(nextBlocks);
   }, [content]);
+
+  useEffect(() => {
+    if (!menuState) {
+      setMenuVisible(false);
+      return;
+    }
+
+    setMenuVisible(false);
+    const raf = window.requestAnimationFrame(() => setMenuVisible(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [menuState]);
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+
+    const raf = window.requestAnimationFrame(() => {
+      const node = blockRefs.current.get(pendingFocus.blockId);
+      if (node) {
+        focusBlockBoundary(node, pendingFocus.placement);
+      }
+      setPendingFocus(null);
+    });
+
+    return () => window.cancelAnimationFrame(raf);
+  }, [blocks, pendingFocus]);
 
   const commitBlocks = useCallback(
     (nextBlocks: MarkdownBlock[]) => {
@@ -536,6 +650,16 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         nextBlocks.push(...replacement);
       });
       commitBlocks(nextBlocks);
+    },
+    [commitBlocks]
+  );
+
+  const updateBlocksAndFocus = useCallback(
+    (nextBlocks: MarkdownBlock[], focusTarget: PendingFocusTarget | null) => {
+      commitBlocks(nextBlocks);
+      if (focusTarget) {
+        setPendingFocus(focusTarget);
+      }
     },
     [commitBlocks]
   );
@@ -691,6 +815,91 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         }
       }
 
+      const currentIndex = blocksRef.current.findIndex((item) => item.id === blockId);
+      const currentBlock = currentIndex >= 0 ? blocksRef.current[currentIndex] : null;
+      const node = blockRefs.current.get(blockId);
+
+      if (
+        event.key === 'Enter' &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        currentBlock &&
+        node &&
+        isTextEditableBlock(currentBlock) &&
+        currentBlock.type !== 'code-block' &&
+        currentBlock.type !== 'raw-markdown'
+      ) {
+        const offsets = getSelectionOffsetsWithin(node);
+        if (offsets && offsets.collapsed) {
+          event.preventDefault();
+
+          const currentValue = getTextEditableValue(currentBlock);
+          const before = currentValue.slice(0, offsets.start);
+          const after = currentValue.slice(offsets.end);
+          const currentReplacement = setTextEditableValue(currentBlock, before);
+          const nextBlock: MarkdownBlock = { id: createEditorBlockId(), type: 'paragraph', text: after };
+          const nextBlocks = blocksRef.current.flatMap((item) =>
+            item.id === blockId ? [currentReplacement, nextBlock] : [item]
+          );
+
+          updateBlocksAndFocus(nextBlocks, { blockId: nextBlock.id, placement: 'start' });
+          return;
+        }
+      }
+
+      if (
+        event.key === 'Backspace' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        currentBlock &&
+        node &&
+        isTextEditableBlock(currentBlock)
+      ) {
+        const offsets = getSelectionOffsetsWithin(node);
+        const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+
+        if (offsets && offsets.collapsed && offsets.start === 0 && offsets.end === 0 && previousBlock) {
+          event.preventDefault();
+
+          const currentValue = getTextEditableValue(currentBlock);
+
+          if (!currentValue.length) {
+            const nextBlocks = blocksRef.current.filter((item) => item.id !== blockId);
+            updateBlocksAndFocus(ensureBlocksNotEmpty(nextBlocks), {
+              blockId: previousBlock.id,
+              placement: 'end',
+            });
+            return;
+          }
+
+          if (
+            isTextEditableBlock(previousBlock) &&
+            previousBlock.type !== 'code-block' &&
+            previousBlock.type !== 'raw-markdown' &&
+            currentBlock.type !== 'code-block' &&
+            currentBlock.type !== 'raw-markdown'
+          ) {
+            const mergedPrevious = setTextEditableValue(
+              previousBlock,
+              `${getTextEditableValue(previousBlock)}${currentValue}`
+            );
+            const nextBlocks = blocksRef.current.flatMap((item) => {
+              if (item.id === previousBlock.id) return [mergedPrevious];
+              if (item.id === blockId) return [];
+              return [item];
+            });
+
+            updateBlocksAndFocus(nextBlocks, { blockId: previousBlock.id, placement: 'end' });
+            return;
+          }
+
+          setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+          return;
+        }
+      }
+
       const metaOrCtrl = isMac ? event.metaKey : event.ctrlKey;
       if (!metaOrCtrl) return;
 
@@ -708,7 +917,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         runInlineAction('strikethrough', blockId);
       }
     },
-    [applySlashCommand, runInlineAction, slashState]
+    [applySlashCommand, runInlineAction, slashState, updateBlocksAndFocus]
   );
 
   const updateInlineBubbleFromSelection = useCallback((): void => {
@@ -868,7 +1077,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             position: 'fixed',
             top: menuState.top,
             left: menuState.left,
-            transform: 'translateY(-50%)',
+            transform: menuVisible
+              ? 'translateY(-50%) scale(1)'
+              : 'translateY(-50%) scale(.985)',
             zIndex: 120,
             width: 220,
             padding: 6,
@@ -878,6 +1089,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             background: 'var(--c-surface)',
             border: '1px solid var(--c-border)',
             boxShadow: '0 16px 36px var(--c-shadow-sm)',
+            opacity: menuVisible ? 1 : 0,
+            transformOrigin: 'right center',
+            transition: 'opacity .14s ease-out, transform .14s ease-out',
           }}
         >
           <div

@@ -11,7 +11,7 @@ interface FileTreeProps {
   onBind: () => void;
   onUnbind: () => void;
   onOpenFile: (entry: FileEntry) => void;
-  onCreateFile: (name: string) => void;
+  onCreateFile: (name: string) => Promise<boolean> | boolean;
   onDeleteFile: (entry: FileEntry) => void;
   onRenameFile: (entry: FileEntry, newName: string) => void;
   onRequestPermission: () => void;
@@ -211,17 +211,47 @@ export const FileTree: React.FC<FileTreeProps> = ({
 }) => {
   const [isCreating, setIsCreating] = useState(false);
   const [newFileName, setNewFileName] = useState('');
+  const [isCreatingFile, setIsCreatingFile] = useState(false);
+  const [createFeedback, setCreateFeedback] = useState<string | null>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
+  const createFeedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (isCreating && createInputRef.current) createInputRef.current.focus();
   }, [isCreating]);
 
-  const commitCreate = () => {
+  useEffect(() => {
+    return () => {
+      if (createFeedbackTimerRef.current !== null) {
+        window.clearTimeout(createFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const resetCreateFeedback = (message: string) => {
+    setCreateFeedback(message);
+    if (createFeedbackTimerRef.current !== null) {
+      window.clearTimeout(createFeedbackTimerRef.current);
+    }
+    createFeedbackTimerRef.current = window.setTimeout(() => {
+      setCreateFeedback(null);
+      createFeedbackTimerRef.current = null;
+    }, 2200);
+  };
+
+  const commitCreate = async () => {
     const name = newFileName.trim();
-    if (name) onCreateFile(name);
+    if (!name || isCreatingFile) return;
+
+    setIsCreatingFile(true);
+    const ok = await onCreateFile(name);
+    setIsCreatingFile(false);
+
+    if (!ok) return;
+
     setIsCreating(false);
     setNewFileName('');
+    resetCreateFeedback(`已创建 ${name.endsWith('.md') ? name : `${name}.md`}`);
   };
 
   const isBound = dirHandle !== null && permState === 'granted';
@@ -270,7 +300,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
           {isBound && (
             <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
               <button
-                onClick={() => setIsCreating(true)}
+                onClick={() => {
+                  setCreateFeedback(null);
+                  setIsCreating(true);
+                }}
                 title="新建文件"
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -412,24 +445,100 @@ export const FileTree: React.FC<FileTreeProps> = ({
               {/* New file input */}
               {isCreating && (
                 <div style={{ padding: '4px 10px 6px' }}>
-                  <input
-                    ref={createInputRef}
-                    value={newFileName}
-                    onChange={(e) => setNewFileName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitCreate();
-                      if (e.key === 'Escape') { setIsCreating(false); setNewFileName(''); }
-                    }}
-                    onBlur={() => { setIsCreating(false); setNewFileName(''); }}
-                    placeholder="文件名（无需 .md）"
+                  <div
                     style={{
-                      width: '100%', fontSize: 12, padding: '5px 10px',
-                      border: '1px solid var(--c-accent)',
-                      borderRadius: 7, outline: 'none',
-                      background: 'var(--c-surface)', color: 'var(--c-fg)',
-                      boxSizing: 'border-box',
+                      padding: 10,
+                      borderRadius: 10,
+                      background: 'color-mix(in srgb, var(--c-elevated) 72%, transparent)',
+                      border: '1px solid var(--c-border)',
                     }}
-                  />
+                  >
+                    <input
+                      ref={createInputRef}
+                      value={newFileName}
+                      onChange={(e) => setNewFileName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void commitCreate();
+                        if (e.key === 'Escape') {
+                          setIsCreating(false);
+                          setNewFileName('');
+                        }
+                      }}
+                      placeholder="文件名（无需 .md）"
+                      style={{
+                        width: '100%', fontSize: 12, padding: '7px 10px',
+                        border: '1px solid var(--c-accent)',
+                        borderRadius: 7, outline: 'none',
+                        background: 'var(--c-surface)', color: 'var(--c-fg)',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                    <div
+                      style={{
+                        marginTop: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
+                    >
+                      <span style={{ fontSize: 11, color: 'var(--c-fg-subtle)' }}>
+                        回车创建，Esc 取消
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCreating(false);
+                            setNewFileName('');
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            fontSize: 11.5,
+                            color: 'var(--c-fg-muted)',
+                            background: 'transparent',
+                            border: '1px solid var(--c-border)',
+                            borderRadius: 7,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!newFileName.trim() || isCreatingFile}
+                          onClick={() => void commitCreate()}
+                          style={{
+                            padding: '5px 10px',
+                            fontSize: 11.5,
+                            color: '#fff',
+                            background: isCreatingFile ? 'var(--c-fg-subtle)' : 'var(--c-accent)',
+                            border: 'none',
+                            borderRadius: 7,
+                            cursor: !newFileName.trim() || isCreatingFile ? 'default' : 'pointer',
+                            opacity: !newFileName.trim() ? 0.6 : 1,
+                          }}
+                        >
+                          {isCreatingFile ? '创建中...' : '创建'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {createFeedback && !isCreating && (
+                <div
+                  style={{
+                    margin: '0 10px 6px',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    fontSize: 11.5,
+                    color: 'var(--c-accent-fg)',
+                    background: 'var(--c-accent-muted)',
+                  }}
+                >
+                  {createFeedback}
                 </div>
               )}
 

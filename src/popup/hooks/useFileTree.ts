@@ -14,6 +14,7 @@ export interface FileEntry {
 }
 
 export type PermissionState = 'unknown' | 'granted' | 'prompt' | 'denied';
+export type FileSyncState = 'idle' | 'saving' | 'saved' | 'error';
 
 const POLL_INTERVAL_MS = 2000;
 const DEBOUNCE_WRITE_MS = 1500;
@@ -121,6 +122,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   const [permState, setPermState] = useState<PermissionState>('unknown');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fileSyncState, setFileSyncState] = useState<FileSyncState>('idle');
 
   const pendingDocument = useRef<{ title: string; content: string } | null>(null);
   const writeTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -143,6 +145,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
     pendingDocument.current = null;
     try {
+      setFileSyncState('saving');
       const nextRaw = serializeDocument(
         document.title,
         document.content,
@@ -165,8 +168,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
           f.name === file.name ? { ...f, lastModified: updated.lastModified } : f
         )
       );
+      setFileSyncState('saved');
     } catch {
-      // ignore write errors silently
+      setFileSyncState('error');
     }
   }, []);
 
@@ -271,6 +275,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     setFiles([]);
     setActiveFile(null);
     setPermState('unknown');
+    setFileSyncState('idle');
     pendingDocument.current = null;
   }, []);
 
@@ -314,8 +319,10 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         setFiles((prev) =>
           prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
         );
+        setFileSyncState('saved');
         onExternalChangeRef.current?.(parsed.body, parsed.title);
       } catch (e) {
+        setFileSyncState('error');
         setError(e instanceof Error ? e.message : '打开文件失败');
       }
     },
@@ -325,6 +332,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   const notifyDocumentChange = useCallback((document: { title: string; content: string }) => {
     pendingDocument.current = document;
     if (writeTimerRef.current) clearTimeout(writeTimerRef.current);
+    if (activeFileRef.current) {
+      setFileSyncState('saving');
+    }
 
     writeTimerRef.current = setTimeout(async () => {
       const file = activeFileRef.current;
@@ -354,8 +364,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         setFiles((prev) =>
           prev.map((f) => (f.name === file.name ? newEntry : f))
         );
+        setFileSyncState('saved');
       } catch {
-        // ignore
+        setFileSyncState('error');
       }
     }, DEBOUNCE_WRITE_MS);
   }, []);
@@ -363,7 +374,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   const createFile = useCallback(
     async (name: string) => {
       const dir = dirHandleRef.current;
-      if (!dir) return;
+      if (!dir) return null;
 
       const safeName = name.endsWith('.md') ? name : `${name}.md`;
       try {
@@ -371,8 +382,10 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         const file = await fileHandle.getFile();
         const entry: FileEntry = { name: safeName, handle: fileHandle, lastModified: file.lastModified };
         setFiles((prev) => [...prev, entry].sort((a, b) => a.name.localeCompare(b.name)));
+        return entry;
       } catch (e) {
         setError(e instanceof Error ? e.message : '创建文件失败');
+        return null;
       }
     },
     []
@@ -436,6 +449,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     dirHandle,
     files,
     activeFile,
+    fileSyncState,
     permState,
     isLoading,
     error,

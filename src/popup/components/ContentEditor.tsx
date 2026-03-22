@@ -3,6 +3,7 @@ import type { ContentType } from '@/shared/types';
 import { MediaUploader } from './MediaUploader';
 import { VisualMarkdownEditor } from './VisualMarkdownEditor';
 import { applyInlineMarkdownFormat } from '../lib/markdownInline';
+import type { FileSyncState } from '../hooks/useFileTree';
 
 interface ContentEditorProps {
   contentType: ContentType;
@@ -10,6 +11,8 @@ interface ContentEditorProps {
   onTitleChange: (v: string) => void;
   content: string;
   onContentChange: (v: string) => void;
+  activeFileName?: string;
+  fileSyncState?: FileSyncState;
   coverImageDataUrl?: string;
   onCoverImageChange: (v: string | undefined) => void;
   imageDataUrls: string[];
@@ -37,6 +40,8 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   onTitleChange,
   content,
   onContentChange,
+  activeFileName,
+  fileSyncState = 'idle',
   coverImageDataUrl,
   onCoverImageChange,
   imageDataUrls,
@@ -148,23 +153,65 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
       }}
     >
       {showTitle && (
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => onTitleChange(e.target.value)}
-          placeholder="输入标题..."
-          style={{
-            width: '100%',
-            padding: '14px 18px',
-            background: 'transparent',
-            border: 'none',
-            borderBottom: '1px solid var(--c-border-subtle)',
-            color: 'var(--c-fg)',
-            fontSize: 15,
-            fontWeight: 600,
-            outline: 'none',
-          }}
-        />
+        <div>
+          {activeFileName && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '10px 18px 0',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 11,
+                  color: 'var(--c-fg-subtle)',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                }}
+              >
+                {activeFileName}
+              </span>
+              <span
+                style={{
+                  fontSize: 11,
+                  color:
+                    fileSyncState === 'error'
+                      ? 'var(--c-danger)'
+                      : fileSyncState === 'saving'
+                        ? 'var(--c-fg-muted)'
+                        : 'var(--c-fg-subtle)',
+                }}
+              >
+                {fileSyncState === 'saving'
+                  ? '保存中...'
+                  : fileSyncState === 'saved'
+                    ? '已保存'
+                    : fileSyncState === 'error'
+                      ? '保存失败'
+                      : ''}
+              </span>
+            </div>
+          )}
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => onTitleChange(e.target.value)}
+            placeholder="输入标题..."
+            style={{
+              width: '100%',
+              padding: activeFileName ? '10px 18px 14px' : '14px 18px',
+              background: 'transparent',
+              border: 'none',
+              borderBottom: '1px solid var(--c-border-subtle)',
+              color: 'var(--c-fg)',
+              fontSize: 15,
+              fontWeight: 600,
+              outline: 'none',
+            }}
+          />
+        </div>
       )}
 
       <div>

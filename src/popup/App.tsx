@@ -180,7 +180,7 @@ export const App: React.FC = () => {
   const contentTypeRef = useRef(contentType);
 
   const {
-    dirHandle, files, activeFile, permState,
+    dirHandle, files, activeFile, fileSyncState, permState,
     isLoading: fileTreeLoading, error: fileTreeError,
     bindDirectory, unbindDirectory, requestPermission,
     openFile, notifyDocumentChange,
@@ -407,7 +407,12 @@ export const App: React.FC = () => {
               onBind={() => void bindDirectory()}
               onUnbind={() => void unbindDirectory()}
               onOpenFile={handleOpenFile}
-              onCreateFile={(name) => void createFile(name)}
+              onCreateFile={async (name) => {
+                const entry = await createFile(name);
+                if (!entry) return false;
+                await openFile(entry, { title: '', content: '' });
+                return true;
+              }}
               onDeleteFile={(entry) => void deleteFile(entry)}
               onRenameFile={(entry, newName) => void renameFile(entry, newName)}
               onRequestPermission={() => void requestPermission()}
@@ -440,6 +445,8 @@ export const App: React.FC = () => {
           <ContentEditor
             contentType={contentType} title={title} onTitleChange={handleEditorTitleChange}
             content={content} onContentChange={handleEditorContentChange}
+            activeFileName={activeFile?.name}
+            fileSyncState={activeFile ? fileSyncState : 'idle'}
             coverImageDataUrl={coverImageDataUrl} onCoverImageChange={setCoverImageDataUrl}
             imageDataUrls={imageDataUrls} onImagesChange={setImageDataUrls}
             audioDataUrl={audioDataUrl} onAudioChange={setAudioDataUrl}
