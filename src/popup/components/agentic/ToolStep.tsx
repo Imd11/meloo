@@ -4,7 +4,7 @@ interface ToolStepProps {
   toolName: string;
   input: string;
   output?: string;
-  status: 'running' | 'complete' | 'error';
+  status: 'running' | 'waiting_approval' | 'complete' | 'error';
 }
 
 const TOOL_META: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -60,6 +60,11 @@ const STATUS_META = {
     color: 'var(--c-fg)',
     bg: 'color-mix(in srgb, var(--c-elevated) 58%, transparent)',
     badge: '执行中',
+  },
+  waiting_approval: {
+    color: 'var(--c-link)',
+    bg: 'color-mix(in srgb, var(--c-link) 6%, var(--c-surface))',
+    badge: '待确认',
   },
   complete: {
     color: 'var(--c-fg)',

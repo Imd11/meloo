@@ -26,6 +26,16 @@ const STATUS_META: Record<TodoStatus, { icon: React.ReactNode; color: string; ti
     color: 'var(--c-link)',
     titleColor: 'var(--c-fg)',
   },
+  waiting_approval: {
+    icon: (
+      <>
+        <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="M12 8v4l3 2" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      </>
+    ),
+    color: 'var(--c-link)',
+    titleColor: 'var(--c-fg)',
+  },
   completed: {
     icon: (
       <>

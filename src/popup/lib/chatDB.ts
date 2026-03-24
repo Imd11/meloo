@@ -1,6 +1,7 @@
 import Dexie, { Table } from 'dexie';
+import type { AgentApprovalRequest } from './agentRuntime';
 
-export type TodoStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+export type TodoStatus = 'pending' | 'in_progress' | 'waiting_approval' | 'completed' | 'failed';
 
 export interface TodoItem {
   id: string;
@@ -15,12 +16,21 @@ export interface ToolStepRecord {
   summary: string;
   input?: string;
   output?: string;
-  status: 'running' | 'complete' | 'error';
+  status: 'running' | 'waiting_approval' | 'complete' | 'error';
+}
+
+export interface TaskSnapshot {
+  text?: string;
+  reasoning?: string;
+  todos?: TodoItem[];
+  toolSteps?: ToolStepRecord[];
+  approvalRequests?: AgentApprovalRequest[];
 }
 
 export interface ChatMessage {
   role: 'user' | 'ai';
   text: string;
+  agentTaskId?: string;
   reasoning?: string;
   reasoningLabel?: string;
   intro?: string;
@@ -28,6 +38,8 @@ export interface ChatMessage {
   suggestedQuestions?: string[];
   todos?: TodoItem[];
   toolSteps?: ToolStepRecord[];
+  approvalRequests?: AgentApprovalRequest[];
+  taskSnapshots?: TaskSnapshot[];
 }
 
 export interface ChatSession {

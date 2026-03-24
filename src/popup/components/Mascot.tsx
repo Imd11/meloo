@@ -1,10 +1,14 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
-import { chatDB, type ChatSession, type ChatMessage, type TodoItem, type ToolStepRecord } from '../lib/chatDB';
+import { chatDB, type ChatSession, type ChatMessage, type TodoItem, type ToolStepRecord, type TaskSnapshot } from '../lib/chatDB';
+import { agentDB } from '../lib/agentDB';
+import type { AgentApprovalDraft, AgentApprovalRequest, AgentTask, AgentTaskStatus, AgentTaskStep } from '../lib/agentRuntime';
+import { runMascotAgentGraph } from '../lib/mascotGraph';
 import { allPlatformConfigs } from '@/platforms/configs';
-import { TodoBlock } from './TodoBlock';
-import { ToolStepsBlock } from './ToolStepsBlock';
+import type { ContentType } from '@/shared/types';
+import { ApprovalCard } from './agentic/ApprovalCard';
+import { HierarchicalTaskView } from './HierarchicalTaskView';
 
 // Utility for UUID generation if crypto.randomUUID is not available in some contexts
 const generateUUID = () => {
@@ -27,13 +31,19 @@ const MODEL_API_HEADERS = {
   'Content-Type': 'application/json',
   'Authorization': 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012'
 };
+const TAVILY_API_URL = 'https://api.tavily.com/search';
+const TAVILY_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TAVILY_API_KEY || '';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type LocalToolName =
+  | 'write_todo'
+  | 'read_current_editor_state'
+  | 'switch_content_tab'
   | 'open_local_file'
   | 'create_local_file'
   | 'rename_local_file'
   | 'delete_local_file'
+  | 'search_web'
   | 'transform_editor_content'
   | 'apply_editor_content'
   | 'select_publish_platforms'
@@ -60,11 +70,28 @@ interface AgentContinuation {
   nextStep?: PlannedAgentStep;
 }
 
+interface LocalToolResult {
+  output: string;
+  status: ToolStepRecord['status'];
+  approvalDraft?: AgentApprovalDraft;
+  todos?: TodoItem[];
+}
+
+const messageHasTaskStructure = (message: ChatMessage) => (
+  (message.todos?.length ?? 0) > 0 ||
+  (message.toolSteps?.length ?? 0) > 0 ||
+  (message.taskSnapshots?.length ?? 0) > 0
+);
+
 const ALLOWED_TOOL_NAMES = new Set<LocalToolName>([
+  'write_todo',
+  'read_current_editor_state',
+  'switch_content_tab',
   'open_local_file',
   'create_local_file',
   'rename_local_file',
   'delete_local_file',
+  'search_web',
   'transform_editor_content',
   'apply_editor_content',
   'select_publish_platforms',
@@ -131,9 +158,16 @@ const normalizeAgentPlan = (raw: any): AgentPlan | null => {
   const mode = raw.mode === 'plan_and_act' ? 'plan_and_act' : raw.mode === 'direct_answer' ? 'direct_answer' : null;
   if (!mode) return null;
 
-  const rawSteps = Array.isArray(raw.steps) ? raw.steps : [];
+  const rawSteps: any[] = Array.isArray(raw.steps) ? raw.steps : [];
   const steps: PlannedAgentStep[] = rawSteps
-    .filter((step) => step && typeof step === 'object' && typeof step.toolName === 'string' && ALLOWED_TOOL_NAMES.has(step.toolName as LocalToolName))
+    .filter(
+      (step) =>
+        step &&
+        typeof step === 'object' &&
+        typeof step.toolName === 'string' &&
+        ALLOWED_TOOL_NAMES.has(step.toolName as LocalToolName) &&
+        step.toolName !== 'write_todo'
+    )
     .map((step, idx) => ({
       id: typeof step.id === 'string' && step.id ? step.id : `step-${idx + 1}`,
       title: typeof step.title === 'string' && step.title.trim() ? step.title.trim() : `步骤 ${idx + 1}`,
@@ -156,8 +190,12 @@ const shouldForceToolIntent = (userText: string) => {
   const fileKeywords = /(文件|本地|md\b|markdown|创作区|编辑器|恢复|打开|新建|重命名|删除)/i.test(userText);
   const transformKeywords = /(翻译|润色|改写|续写|总结|改成|转换成)/i.test(userText);
   const publishKeywords = /(同步|发布|平台|自动发布|勾选)/i.test(userText);
+  const taskKeywords = /(todo|待办|任务规划|规划任务)/i.test(userText);
+  const researchKeywords = /(搜索|检索|查一下|research|web|网页|联网|最新信息|资料)/i.test(userText);
+  const tabKeywords = /(切换|进入|跳到).*(动态|文章|播客|tab|标签页)|^(动态|文章|播客)(页面|tab|标签页)?$/i.test(userText);
+  const editorStateKeywords = /(当前创作内容区域|当前内容区域|创作区|编辑器).*(内容|文案|正文|标题)|当前.*(文案|正文|标题|内容)是什么/i.test(userText);
 
-  return fileKeywords || transformKeywords || publishKeywords;
+  return fileKeywords || transformKeywords || publishKeywords || taskKeywords || researchKeywords || tabKeywords || editorStateKeywords;
 };
 
 const buildTransformInstruction = (args: Record<string, any>) => {
@@ -186,6 +224,21 @@ const buildTransformInstruction = (args: Record<string, any>) => {
   return '';
 };
 
+const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
+  post: '动态',
+  article: '文章',
+  podcast: '播客',
+};
+
+const normalizeContentType = (value: string): ContentType | null => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'post' || normalized === '动态') return 'post';
+  if (normalized === 'article' || normalized === '文章') return 'article';
+  if (normalized === 'podcast' || normalized === '播客') return 'podcast';
+  return null;
+};
+
 export interface AppContextData {
   contentType: string;
   title: string;
@@ -201,9 +254,15 @@ export interface AppContextData {
   onCreateFile?: (fileName: string) => void;
   onRenameFile?: (fileName: string, newFileName: string) => void;
   onDeleteFile?: (fileName: string) => void;
+  onSetContentType?: (contentType: ContentType) => void;
   onSelectPlatforms?: (platformIds: string[]) => void;
   onToggleAutoPublish?: (enable: boolean) => void;
   onTriggerSync?: () => void;
+  onStageContentReview?: (
+    approval: AgentApprovalRequest,
+    resolve: (status: 'accepted' | 'rejected') => Promise<void> | void
+  ) => void;
+  onClearStagedContentReview?: (approvalId: string) => void;
   getCurrentState?: () => {
     contentType: string;
     title: string;
@@ -218,6 +277,96 @@ export interface AppContextData {
 export interface MascotProps {
   appContext?: AppContextData;
 }
+
+type ApprovalUpdateEvent = CustomEvent<{
+  approvalId: string;
+  status: 'accepted' | 'rejected';
+}>;
+
+const PINNED_REPLY_RESERVE_HEIGHT = 180;
+const PINNED_USER_TOP_OFFSET = 12;
+const PINNED_SCROLL_DURATION_MS = 180;
+
+const buildTaskStepsFromPlan = (steps: PlannedAgentStep[]): AgentTaskStep[] =>
+  steps.map((step) => ({
+    id: step.id,
+    title: step.title,
+    toolName: step.toolName,
+    args: step.args,
+    status: 'pending',
+  }));
+
+const buildTodosFromTasksArg = (tasksArg: unknown): TodoItem[] => {
+  if (!Array.isArray(tasksArg)) return [];
+
+  return tasksArg
+    .map<TodoItem | null>((item) => {
+      if (typeof item === 'string') {
+        const title = item.trim();
+        return title ? { id: generateUUID(), title, status: 'pending' as const } : null;
+      }
+      if (item && typeof item === 'object' && typeof (item as { title?: unknown }).title === 'string') {
+        const title = (item as { title: string }).title.trim();
+        return title ? { id: generateUUID(), title, status: 'pending' as const } : null;
+      }
+      return null;
+    })
+    .filter((todo): todo is TodoItem => todo !== null);
+};
+
+const isSameTaskSnapshot = (left: TaskSnapshot | undefined, right: TaskSnapshot) =>
+  !!left &&
+  left.text === right.text &&
+  left.reasoning === right.reasoning &&
+  JSON.stringify(left.todos ?? []) === JSON.stringify(right.todos ?? []) &&
+  JSON.stringify(left.toolSteps ?? []) === JSON.stringify(right.toolSteps ?? []) &&
+  JSON.stringify(left.approvalRequests ?? []) === JSON.stringify(right.approvalRequests ?? []);
+
+const appendTaskSnapshot = (
+  snapshots: TaskSnapshot[] | undefined,
+  patch: TaskSnapshot
+): TaskSnapshot[] => {
+  const nextSnapshot: TaskSnapshot = {
+    text: patch.text,
+    reasoning: patch.reasoning,
+    todos: patch.todos,
+    toolSteps: patch.toolSteps,
+    approvalRequests: patch.approvalRequests,
+  };
+  const existing = snapshots ?? [];
+  if (isSameTaskSnapshot(existing[existing.length - 1], nextSnapshot)) {
+    return existing;
+  }
+  return [...existing, nextSnapshot];
+};
+
+const summarizeApprovalDraft = (draft: AgentApprovalDraft) => {
+  const parts: string[] = [];
+  if (draft.payload.title?.trim()) {
+    parts.push('包含标题修改');
+  }
+  if (draft.payload.content?.trim()) {
+    parts.push(`正文 ${draft.payload.content.length} 字`);
+  }
+  return parts.length > 0 ? `${draft.summary}（${parts.join('，')}）` : draft.summary;
+};
+
+const formatSearchResults = (results: Array<Record<string, any>>) => {
+  return results
+    .map((item, index) => {
+      const title = String(item.title || 'Untitled');
+      const url = String(item.url || '');
+      const snippet = String(item.content || item.snippet || '').trim();
+      return [
+        `${index + 1}. ${title}`,
+        url ? `URL: ${url}` : '',
+        snippet ? snippet.slice(0, 220) : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n\n');
+};
 
 const TypingIndicator: React.FC = () => {
   return (
@@ -350,6 +499,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
   ]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isReplyStreaming, setIsReplyStreaming] = useState(false);
   const [isGeneratingSuggestions, setIsGeneratingSuggestions] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [appliedId, setAppliedId] = useState<number | null>(null);
@@ -373,6 +523,57 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     loadHistory();
   }, []);
 
+  useEffect(() => {
+    const handleApprovalUpdated = (event: Event) => {
+      const customEvent = event as ApprovalUpdateEvent;
+      const detail = customEvent.detail;
+      if (!detail?.approvalId) return;
+
+      setMessages((prev) =>
+        prev.map((message) => {
+          if (!message.approvalRequests?.some((approval) => approval.id === detail.approvalId)) {
+            return message;
+          }
+
+          const updatedApprovals = message.approvalRequests.map((approval) =>
+            approval.id === detail.approvalId
+              ? { ...approval, status: detail.status, updatedAt: Date.now() }
+              : approval,
+          );
+
+          const nextToolStatus = detail.status === 'accepted' ? 'complete' : 'error';
+          const nextTodoStatus = detail.status === 'accepted' ? 'completed' : 'failed';
+          return {
+            ...message,
+            approvalRequests: updatedApprovals,
+            toolSteps: message.toolSteps?.map((step) =>
+              step.status === 'waiting_approval' ? { ...step, status: nextToolStatus } : step,
+            ),
+            todos: message.todos?.map((todo) =>
+              todo.status === 'waiting_approval' ? { ...todo, status: nextTodoStatus } : todo,
+            ),
+            taskSnapshots: appendTaskSnapshot(message.taskSnapshots, {
+              text: message.text,
+              reasoning: message.reasoning,
+              todos: message.todos?.map((todo) =>
+                todo.status === 'waiting_approval' ? { ...todo, status: nextTodoStatus } : todo,
+              ),
+              toolSteps: message.toolSteps?.map((step) =>
+                step.status === 'waiting_approval' ? { ...step, status: nextToolStatus } : step,
+              ),
+              approvalRequests: updatedApprovals,
+            }),
+          };
+        }),
+      );
+    };
+
+    window.addEventListener('meloo-agent-approval-updated', handleApprovalUpdated as EventListener);
+    return () => {
+      window.removeEventListener('meloo-agent-approval-updated', handleApprovalUpdated as EventListener);
+    };
+  }, []);
+
   // Window size for adaptive chatbox positioning
   const [windowSize, setWindowSize] = useState({
     width: window.innerWidth,
@@ -383,6 +584,10 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const scrollAnimationFrameRef = useRef<number | null>(null);
+  const pinReleaseTimeoutRef = useRef<number | null>(null);
+  const pinUserMessageRef = useRef(false);
+  const pendingPinUserMessageRef = useRef(false);
   const [isAddButtonHovered, setIsAddButtonHovered] = useState(false);
   const [isModelSelectorHovered, setIsModelSelectorHovered] = useState(false);
   const [isSendButtonHovered, setIsSendButtonHovered] = useState(false);
@@ -393,6 +598,62 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
   
   // Ref to track if the user has manually scrolled up
   const isUserScrolling = useRef(false);
+
+  const stopScrollAnimation = () => {
+    if (scrollAnimationFrameRef.current !== null) {
+      cancelAnimationFrame(scrollAnimationFrameRef.current);
+      scrollAnimationFrameRef.current = null;
+    }
+  };
+
+  const clearPinReleaseTimeout = () => {
+    if (pinReleaseTimeoutRef.current !== null) {
+      clearTimeout(pinReleaseTimeoutRef.current);
+      pinReleaseTimeoutRef.current = null;
+    }
+  };
+
+  const schedulePinRelease = (delay = PINNED_SCROLL_DURATION_MS + 24) => {
+    clearPinReleaseTimeout();
+    pinReleaseTimeoutRef.current = window.setTimeout(() => {
+      pinUserMessageRef.current = false;
+      pinReleaseTimeoutRef.current = null;
+    }, delay);
+  };
+
+  const animateContainerScroll = (targetTop: number, duration = PINNED_SCROLL_DURATION_MS) => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    stopScrollAnimation();
+
+    const startTop = container.scrollTop;
+    const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    const clampedTarget = Math.max(0, Math.min(targetTop, maxTop));
+
+    if (Math.abs(clampedTarget - startTop) < 1) {
+      container.scrollTop = clampedTarget;
+      return;
+    }
+
+    const startTime = performance.now();
+    const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      const eased = easeOutCubic(progress);
+      container.scrollTop = startTop + (clampedTarget - startTop) * eased;
+
+      if (progress < 1) {
+        scrollAnimationFrameRef.current = requestAnimationFrame(tick);
+      } else {
+        scrollAnimationFrameRef.current = null;
+      }
+    };
+
+    scrollAnimationFrameRef.current = requestAnimationFrame(tick);
+  };
 
   // Function to calculate and update gaze to look at the screen center
   const updateGaze = () => {
@@ -470,20 +731,42 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     };
   }, [isChatOpen]);
 
+  useEffect(() => {
+    return () => {
+      stopScrollAnimation();
+      clearPinReleaseTimeout();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!pendingPinUserMessageRef.current || !messagesContainerRef.current) return;
+
+    const msgElements = messagesContainerRef.current.querySelectorAll('.chat-bubble-user');
+    if (msgElements.length === 0) {
+      pendingPinUserMessageRef.current = false;
+      return;
+    }
+
+    const lastUserMsg = msgElements[msgElements.length - 1] as HTMLElement;
+    animateContainerScroll(lastUserMsg.offsetTop - PINNED_USER_TOP_OFFSET);
+    schedulePinRelease();
+    pendingPinUserMessageRef.current = false;
+  }, [messages]);
+
   // Auto-scroll logic (for streaming AI messages)
   useEffect(() => {
-    if (!messagesContainerRef.current || isUserScrolling.current) return;
+    if (!messagesContainerRef.current || isUserScrolling.current || pinUserMessageRef.current) return;
     
     // Only auto-scroll to bottom if the last message is from the AI and we are loading.
     // This prevents conflicting with the user message "scroll to top" logic.
     const lastMessage = messages[messages.length - 1];
-    if (isLoading && lastMessage && lastMessage.role === 'ai') {
+    if (isReplyStreaming && lastMessage && lastMessage.role === 'ai') {
       messagesContainerRef.current.scrollTo({
         top: messagesContainerRef.current.scrollHeight,
         behavior: 'smooth'
       });
     }
-  }, [messages, isLoading]);
+  }, [messages, isReplyStreaming]);
 
   // Dragging logic
   useEffect(() => {
@@ -564,6 +847,63 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     }
   };
 
+  const createTaskRecord = async (
+    threadId: string,
+    goal: string,
+    steps: PlannedAgentStep[],
+    summary?: string
+  ): Promise<AgentTask> => {
+    const now = Date.now();
+    const task: AgentTask = {
+      id: generateUUID(),
+      threadId,
+      goal,
+      status: 'running',
+      steps: buildTaskStepsFromPlan(steps),
+      summary,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await agentDB.tasks.put(task);
+    return task;
+  };
+
+  const persistTask = async (task: AgentTask) => {
+    await agentDB.tasks.put({ ...task, updatedAt: Date.now() });
+  };
+
+  const createApprovalRequest = async (
+    draft: AgentApprovalDraft,
+    threadId: string,
+    taskId?: string
+  ): Promise<AgentApprovalRequest> => {
+    const now = Date.now();
+    const approval: AgentApprovalRequest = {
+      id: generateUUID(),
+      threadId,
+      taskId,
+      kind: draft.kind,
+      title: draft.title,
+      summary: summarizeApprovalDraft(draft),
+      payload: draft.payload,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await agentDB.approvals.put(approval);
+    return approval;
+  };
+
+  const updateTaskStatus = async (taskId: string, status: AgentTaskStatus) => {
+    const task = await agentDB.tasks.get(taskId);
+    if (!task) return;
+    await agentDB.tasks.put({
+      ...task,
+      status,
+      updatedAt: Date.now(),
+    });
+  };
+
   const handleNewChat = () => {
     const newId = generateUUID();
     setCurrentSessionId(newId);
@@ -613,6 +953,59 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     });
   };
 
+  const handleApprovalAction = async (
+    messageIndex: number,
+    approval: AgentApprovalRequest,
+    nextStatus: 'accepted' | 'rejected'
+  ) => {
+    const nextMessages = messages.map((message, idx) => {
+      if (idx !== messageIndex || !message.approvalRequests?.length) return message;
+      const nextApprovals = message.approvalRequests.map((entry) =>
+        entry.id === approval.id ? { ...entry, status: nextStatus, updatedAt: Date.now() } : entry
+      );
+      const nextToolSteps = message.toolSteps?.map((step) =>
+        step.status === 'waiting_approval'
+          ? { ...step, status: nextStatus === 'accepted' ? 'complete' : 'error' }
+          : step
+      );
+      const nextTodos = message.todos?.map((todo) =>
+        todo.status === 'waiting_approval'
+          ? { ...todo, status: nextStatus === 'accepted' ? 'completed' : 'failed' }
+          : todo
+      );
+      return {
+        ...message,
+        approvalRequests: nextApprovals,
+        toolSteps: nextToolSteps,
+        todos: nextTodos,
+        taskSnapshots: appendTaskSnapshot(message.taskSnapshots, {
+          text: message.text,
+          reasoning: message.reasoning,
+          todos: nextTodos,
+          toolSteps: nextToolSteps,
+          approvalRequests: nextApprovals,
+        }),
+      };
+    });
+
+    if (nextStatus === 'accepted') {
+      if (approval.payload.title?.trim()) {
+        appContext?.onApplyTitle?.(approval.payload.title);
+      }
+      if (approval.payload.content?.trim()) {
+        appContext?.onApplyContent?.(approval.payload.content);
+      }
+    }
+
+    setMessages(nextMessages);
+    await saveSession(currentSessionId, currentSessionTitle, nextMessages);
+    await agentDB.approvals.put({ ...approval, status: nextStatus, updatedAt: Date.now() });
+    appContext?.onClearStagedContentReview?.(approval.id);
+    if (approval.taskId) {
+      await updateTaskStatus(approval.taskId, nextStatus === 'accepted' ? 'completed' : 'cancelled');
+    }
+  };
+
   const getAppSnapshot = () => {
     const live = appContext?.getCurrentState?.();
     return {
@@ -626,10 +1019,12 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     };
   };
 
+  const hasHierarchicalTaskMode = messages.some(messageHasTaskStructure);
+
   const executeLocalTool = async (
     toolName: LocalToolName,
     args: Record<string, any>
-  ): Promise<{ output: string; status: ToolStepRecord['status'] }> => {
+  ): Promise<LocalToolResult> => {
     if (!appContext) {
       return { output: '当前页面上下文不可用，无法执行本地操作。', status: 'error' };
     }
@@ -675,6 +1070,97 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
           appContext.onDeleteFile?.(resolved.entry.name);
           await wait(300);
           return { output: `已删除 ${resolved.entry.name}`, status: 'complete' };
+        }
+        case 'write_todo': {
+          const todos = buildTodosFromTasksArg(args.tasks);
+          const tasks = todos.map((todo, idx) => `${idx + 1}. ${todo.title}`);
+
+          if (!todos.length) {
+            return { output: '没有可写入的任务。', status: 'error' };
+          }
+
+          return {
+            output: `已写入 ${tasks.length} 个任务：\n${tasks.join('\n')}`,
+            status: 'complete',
+            todos,
+          };
+        }
+        case 'read_current_editor_state': {
+          const body = snapshot.content.trim();
+          const preview = body
+            ? body.length > 1200
+              ? `${body.slice(0, 1200)}\n\n[内容过长，已截断显示前 1200 个字符]`
+              : body
+            : '（当前正文为空）';
+
+          return {
+            output: [
+              `当前编辑模式：${CONTENT_TYPE_LABELS[(snapshot.contentType as ContentType)] || snapshot.contentType}`,
+              `当前标题：${snapshot.title || '（无标题）'}`,
+              `当前打开文件：${snapshot.activeFile?.name || '（未绑定本地文件）'}`,
+              `当前正文：\n${preview}`,
+            ].join('\n'),
+            status: 'complete',
+          };
+        }
+        case 'switch_content_tab': {
+          if (!appContext.onSetContentType) {
+            return { output: '当前页面未暴露 tab 切换能力。', status: 'error' };
+          }
+          const requested = typeof args.contentType === 'string'
+            ? args.contentType
+            : typeof args.tab === 'string'
+              ? args.tab
+              : '';
+          const nextType = normalizeContentType(requested);
+          if (!nextType) {
+            return { output: '无法识别目标 tab，请使用“动态 / 文章 / 播客”之一。', status: 'error' };
+          }
+          appContext.onSetContentType(nextType);
+          await wait(120);
+          return {
+            output: `已切换到“${CONTENT_TYPE_LABELS[nextType]}”tab`,
+            status: 'complete',
+          };
+        }
+        case 'search_web': {
+          const query = typeof args.query === 'string' ? args.query.trim() : '';
+          const maxResults = typeof args.maxResults === 'number' ? Math.max(1, Math.min(8, args.maxResults)) : 5;
+          if (!query) {
+            return { output: '缺少搜索关键词。', status: 'error' };
+          }
+          if (!TAVILY_API_KEY) {
+            return { output: '未配置 Tavily API Key。请在构建环境中设置 VITE_TAVILY_API_KEY。', status: 'error' };
+          }
+
+          const response = await fetch(TAVILY_API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              api_key: TAVILY_API_KEY,
+              query,
+              max_results: maxResults,
+              topic: 'general',
+              include_raw_content: false,
+            }),
+          });
+
+          if (!response.ok) {
+            return { output: `网页搜索失败：${response.status}`, status: 'error' };
+          }
+
+          const data = await response.json();
+          const results = Array.isArray(data?.results) ? data.results : [];
+          if (!results.length) {
+            return { output: `没有找到和“${query}”相关的结果。`, status: 'complete' };
+          }
+
+          return {
+            output: formatSearchResults(results),
+            status: 'complete',
+          };
         }
         case 'transform_editor_content': {
           const instruction = buildTransformInstruction(args);
@@ -762,13 +1248,22 @@ ${sourceContent || '（无）'}`
             return { output: '模型没有返回可写入的正文。', status: 'error' };
           }
 
-          appContext.onApplyTitle?.(nextTitle);
-          appContext.onApplyContent?.(nextContent);
-          await wait(180);
-
           return {
-            output: `已基于${sourceLabel}完成内容处理，并写入编辑器；正文长度 ${nextContent.length} 字`,
-            status: 'complete',
+            output: `已基于${sourceLabel}生成修改建议，等待你确认后再写入编辑器；正文长度 ${nextContent.length} 字`,
+            status: 'waiting_approval',
+            approvalDraft: {
+              kind: 'content_apply',
+              title: '应用 AI 改写结果',
+              summary: `已根据“${instruction}”生成新的标题或正文，可先确认再应用。`,
+              payload: {
+                title: nextTitle,
+                content: nextContent,
+                instruction,
+                sourceFileName: sourceFileName || snapshot.activeFile?.name,
+                sourceTitle,
+                sourceContent,
+              },
+            },
           };
         }
         case 'apply_editor_content': {
@@ -777,19 +1272,22 @@ ${sourceContent || '（无）'}`
           if (!nextContent && !nextTitle) {
             return { output: '没有可写入编辑器的标题或内容。', status: 'error' };
           }
-          if (nextTitle) {
-            appContext.onApplyTitle?.(nextTitle);
-          }
-          if (nextContent) {
-            appContext.onApplyContent?.(nextContent);
-          }
-          await wait(180);
           return {
             output: [
-              nextTitle ? `已更新标题为《${nextTitle}》` : '',
-              nextContent ? `已更新正文，长度 ${nextContent.length} 字` : '',
+              nextTitle ? `已准备标题《${nextTitle}》` : '',
+              nextContent ? `已准备正文，长度 ${nextContent.length} 字` : '',
+              '等待你确认后写入编辑器',
             ].filter(Boolean).join('；'),
-            status: 'complete',
+            status: 'waiting_approval',
+            approvalDraft: {
+              kind: 'content_apply',
+              title: '应用 AI 生成内容',
+              summary: 'AI 已准备好新的标题或正文，确认后才会写入当前编辑区。',
+              payload: {
+                title: nextTitle,
+                content: nextContent,
+              },
+            },
           };
         }
         case 'select_publish_platforms': {
@@ -848,10 +1346,14 @@ ${sourceContent || '（无）'}`
 - nextStep: 若 done=false 且还需要继续执行，则提供一个下一步对象，包含 id/title/toolName/args
 
 可用工具只有：
+- write_todo
+- read_current_editor_state
+- switch_content_tab
 - open_local_file
 - create_local_file
 - rename_local_file
 - delete_local_file
+- search_web
 - transform_editor_content
 - apply_editor_content
 - select_publish_platforms
@@ -870,7 +1372,7 @@ ${sourceContent || '（无）'}`
             content: `用户原始请求：${userText}
 
 当前状态：
-- 编辑模式：${snapshot.contentType === 'post' ? '动态' : '文章'}
+- 编辑模式：${CONTENT_TYPE_LABELS[(snapshot.contentType as ContentType)] || snapshot.contentType}
 - 标题：${snapshot.title || '无'}
 - 内容摘要：${snapshot.content ? snapshot.content.slice(0, 120) + '...' : '无'}
 - 本地文件：${snapshot.files.map((f) => f.name).join(', ') || '无'}
@@ -932,10 +1434,13 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
   - args
 
 可用工具只有这些：
+- read_current_editor_state
+- switch_content_tab
 - open_local_file
 - create_local_file
 - rename_local_file
 - delete_local_file
+- search_web
 - transform_editor_content
 - apply_editor_content
 - select_publish_platforms
@@ -944,18 +1449,24 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 
 规则：
 1. 如果只是普通问答或不需要动界面，返回 direct_answer。
-2. 如果需要动本地文件、编辑当前标题/正文、勾选平台、切换自动发布、触发同步，就返回 plan_and_act。
+2. 如果需要动本地文件、编辑当前标题/正文、读取当前编辑器状态、切换 tab、勾选平台、切换自动发布、触发同步，就返回 plan_and_act。
 3. steps 按执行顺序给出，尽量简洁，最多 5 步。
 4. toolName 必须严格使用上面的技术名。
-5. 如果用户明确指定了“某个本地文件”并要求翻译、润色、改写、续写、总结，优先直接使用 transform_editor_content，并把源文件名放进 sourceFileName；不要先 open_local_file 再变换，除非用户明确说“先打开看看”。
-6. open_local_file 会自动把该文件内容载入编辑器；如果用户说“恢复某文件内容”“把某文件放到创作区”，通常只需要 open_local_file，不要再补一个空的 apply_editor_content。
-7. apply_editor_content 只适用于你已经明确持有完整 title/content 文本的情况；不要用它来做翻译、润色、改写。
-8. 如果用户要求翻译、润色、改写、续写、总结当前编辑器内容或某个本地文件，请优先使用 transform_editor_content。若指定了 sourceFileName，就把源文件名写进 args.sourceFileName。
-9. transform_editor_content 的 args 优先使用 instruction 字段；不要只给 operation/targetLanguage，除非同时也给了 instruction。
-10. fileName 不能为空。open/rename/delete 必须引用当前文件列表里真实存在的文件。create_local_file 不能创建空名字文件。
-11. 如果用户要求“新建一个文件然后写入结果”，优先顺序应该是：先 create_local_file 创建并打开目标文件，再调用 transform_editor_content 并通过 sourceFileName 指向源文件，这样结果会写入新文件。
-12. 如果用户要求“新建一个文件然后写入结果”，且没有给出新文件名，优先用“原文件名-处理结果”这类可读名字，不要生成空文件名。
-13. 不要输出任何 JSON 以外的内容。`;
+5. 返回的 steps 里不要包含 write_todo。任务规划本身是内部控制行为，不是用户可见执行步骤。
+6. 如果用户要求查看当前编辑器里的标题、正文、创作区文案，请优先使用 read_current_editor_state。
+7. 如果用户要求切换到“动态 / 文章 / 播客”tab，请使用 switch_content_tab。
+8. 如果用户要求联网搜索、网页检索、查询最新资料、web research，请优先使用 search_web。
+9. search_web 的 args 至少包含 query，可选 maxResults。
+10. 如果用户要求先规划任务再执行，直接返回真正的执行步骤，不要把“规划任务”本身作为一步返回。
+11. 如果用户明确指定了“某个本地文件”并要求翻译、润色、改写、续写、总结，优先直接使用 transform_editor_content，并把源文件名放进 sourceFileName；不要先 open_local_file 再变换，除非用户明确说“先打开看看”。
+12. open_local_file 会自动把该文件内容载入编辑器；如果用户说“恢复某文件内容”“把某文件放到创作区”，通常只需要 open_local_file，不要再补一个空的 apply_editor_content。
+13. apply_editor_content 只适用于你已经明确持有完整 title/content 文本的情况；不要用它来做翻译、润色、改写。
+14. 如果用户要求翻译、润色、改写、续写、总结当前编辑器内容或某个本地文件，请优先使用 transform_editor_content。若指定了 sourceFileName，就把源文件名写进 args.sourceFileName。
+15. transform_editor_content 的 args 优先使用 instruction 字段；不要只给 operation/targetLanguage，除非同时也给了 instruction。
+16. fileName 不能为空。open/rename/delete 必须引用当前文件列表里真实存在的文件。create_local_file 不能创建空名字文件。
+17. 如果用户要求“新建一个文件然后写入结果”，优先顺序应该是：先 create_local_file 创建并打开目标文件，再调用 transform_editor_content 并通过 sourceFileName 指向源文件，这样结果会写入新文件。
+18. 如果用户要求“新建一个文件然后写入结果”，且没有给出新文件名，优先用“原文件名-处理结果”这类可读名字，不要生成空文件名。
+19. 不要输出任何 JSON 以外的内容。`;
 
     const response = await fetch(MODEL_API_URL, {
       method: 'POST',
@@ -970,7 +1481,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
             content: `用户请求：${userText}
 
 当前状态：
-- 编辑模式：${snapshot.contentType === 'post' ? '动态' : '文章'}
+- 编辑模式：${CONTENT_TYPE_LABELS[(snapshot.contentType as ContentType)] || snapshot.contentType}
 - 标题：${snapshot.title || '无'}
 - 内容摘要：${snapshot.content ? snapshot.content.slice(0, 120) + '...' : '无'}
 - 本地文件：${snapshot.files.map((f) => f.name).join(', ') || '无'}
@@ -999,6 +1510,9 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
     if (!textToSend.trim() || isLoading) return;
     
     isUserScrolling.current = false;
+    clearPinReleaseTimeout();
+    pinUserMessageRef.current = true;
+    pendingPinUserMessageRef.current = true;
     const userText = textToSend;
     
     // 1. Prepare new messages and clear previous suggestions immediately
@@ -1008,22 +1522,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
     setMessages(newMessages);
     setInputValue('');
     setIsLoading(true);
-
-    // 2. Precise scroll to top for the new user message
-    // Use a slightly longer timeout (e.g., 50ms) to ensure React has finished flushing
-    // the new message array to the DOM before we query for '.chat-bubble-user'.
-    setTimeout(() => {
-      if (messagesContainerRef.current) {
-        const msgElements = messagesContainerRef.current.querySelectorAll('.chat-bubble-user');
-        if (msgElements && msgElements.length > 0) {
-          const lastUserMsg = msgElements[msgElements.length - 1] as HTMLElement;
-          messagesContainerRef.current.scrollTo({
-            top: lastUserMsg.offsetTop - 20, 
-            behavior: 'smooth'
-          });
-        }
-      }
-    }, 50);
+    setIsReplyStreaming(true);
     
     // Add placeholder AI message
     setMessages(prev => [...prev, { role: 'ai', text: '', reasoning: '' }]);
@@ -1041,7 +1540,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       : [];
 
     const systemPrompt = appContext ? `你是一个智能内容发布助手。你可以通过工具（Tools）控制用户的应用界面。当前用户的应用状态如下：
-- 当前编辑模式：${appContext.contentType === 'post' ? '动态' : '文章'}
+- 当前编辑模式：${CONTENT_TYPE_LABELS[(appContext.contentType as ContentType)] || appContext.contentType}
 - 标题：${appContext.title || '无'}
 - 内容摘要：${appContext.content ? appContext.content.slice(0, 100) + '...' : '无'}
 - 本地文件列表：${appContext.files.map(f => f.name).join(', ') || '无'}
@@ -1049,7 +1548,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 - 已选择发布平台：${getPlatformNames(appContext.selectedPlatforms) || '无'}
 - 已连接平台：${getPlatformNames(connectedPlatformIds) || '无'}
 
-如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。` : '你是一个智能内容助手。';
+如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，切换到“动态 / 文章 / 播客”tab，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。` : '你是一个智能内容助手。';
 
     try {
       // Intent Router: Decide whether to use Chat (V3, for tools) or Reasoner (R1, for complex thought)
@@ -1100,156 +1599,76 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 
       if (intent === 'TOOL' && appContext) {
         try {
-          updateLastAssistantMessage((message) => ({
-            ...message,
-            reasoningLabel: '任务理解',
-            reasoning: '正在分析你的需求，并整理接下来需要执行的步骤。',
-          }));
-
           const selectedPlatformNames = getPlatformNames(appContext.selectedPlatforms);
           const connectedPlatformNames = getPlatformNames(connectedPlatformIds);
-          const plan = await buildAgentPlan(userText, selectedPlatformNames, connectedPlatformNames);
+          let latestTaskSnapshot: TaskSnapshot = {};
+          const taskSnapshots: TaskSnapshot[] = [];
 
-          if (plan) {
-            let assistantMessage: ChatMessage = {
-              role: 'ai',
-              text: plan.mode === 'direct_answer' ? (plan.reply || '') : '',
-              intro: plan.mode === 'plan_and_act'
-                ? (plan.reply || '我来按步骤帮你处理。')
-                : undefined,
-              reasoning: plan.thinkingSummary,
-              reasoningLabel: plan.mode === 'plan_and_act' ? '任务理解' : undefined,
-              todos: plan.steps.map((step) => ({
-                id: step.id,
-                title: step.title,
-                status: 'pending',
-              })),
-              toolSteps: [],
-            };
-
-            updateLastAssistantMessage(() => assistantMessage);
-
-            if (plan.mode === 'plan_and_act' && plan.steps.length > 0) {
-              const queuedSteps = [...plan.steps];
-              const todos: TodoItem[] = queuedSteps.map((step) => ({
-                id: step.id,
-                title: step.title,
-                status: 'pending',
-              }));
-              const toolSteps: ToolStepRecord[] = [];
-              const resultLines: string[] = [];
-              const executedSteps: Array<{ title: string; output: string; status: string }> = [];
-              let stoppedByError = false;
-              let continuationBudget = 3;
-
-              assistantMessage = { ...assistantMessage, todos, toolSteps };
-              updateLastAssistantMessage(() => assistantMessage);
-
-              for (let stepIndex = 0; stepIndex < queuedSteps.length; stepIndex += 1) {
-                const step = queuedSteps[stepIndex];
-
-                todos.forEach((todo, idx) => {
-                  if (idx === stepIndex && todo.status === 'pending') {
-                    todos[idx] = { ...todo, status: 'in_progress' };
-                  }
+          const runResult = await runMascotAgentGraph(
+            {
+              threadId: currentSessionId,
+              userText,
+              selectedPlatformNames,
+              connectedPlatformNames,
+            },
+            {
+              buildPlan: buildAgentPlan,
+              buildContinuation: buildAgentContinuation,
+              executeTool: (toolName, args) => executeLocalTool(toolName as LocalToolName, args),
+              createTaskRecord: (threadId, goal, steps, summary) =>
+                createTaskRecord(threadId, goal, steps as PlannedAgentStep[], summary),
+              persistTask,
+              createApprovalRequest,
+              onUpdate: async (update) => {
+                latestTaskSnapshot = {
+                  ...latestTaskSnapshot,
+                  ...update,
+                };
+                taskSnapshots.push({
+                  text: latestTaskSnapshot.text,
+                  reasoning: latestTaskSnapshot.reasoning,
+                  todos: latestTaskSnapshot.todos,
+                  toolSteps: latestTaskSnapshot.toolSteps,
+                  approvalRequests: latestTaskSnapshot.approvalRequests,
                 });
-
-                const runningStep: ToolStepRecord = {
-                  id: `${step.id}-tool-${toolSteps.length + 1}`,
-                  parentTodoId: step.id,
-                  toolName: step.toolName,
-                  summary: step.title,
-                  input: JSON.stringify(step.args, null, 2),
-                  status: 'running',
-                };
-
-                toolSteps.push(runningStep);
-                assistantMessage = {
-                  ...assistantMessage,
-                  todos: [...todos],
-                  toolSteps: [...toolSteps],
-                };
-                updateLastAssistantMessage(() => assistantMessage);
-
-                const result = await executeLocalTool(step.toolName, step.args);
-                toolSteps[toolSteps.length - 1] = {
-                  ...runningStep,
-                  output: result.output,
-                  status: result.status,
-                };
-
-                todos[stepIndex] = {
-                  ...todos[stepIndex],
-                  status: result.status === 'complete' ? 'completed' : 'failed',
-                };
-
-                resultLines.push(`${step.title}：${result.output}`);
-                executedSteps.push({ title: step.title, output: result.output, status: result.status });
-                assistantMessage = {
-                  ...assistantMessage,
-                  todos: [...todos],
-                  toolSteps: [...toolSteps],
-                };
-                updateLastAssistantMessage(() => assistantMessage);
-
-                if (result.status === 'error') {
-                  stoppedByError = true;
-                  break;
-                }
-
-                if (stepIndex === queuedSteps.length - 1 && continuationBudget > 0) {
-                  try {
-                    const continuation = await buildAgentContinuation(userText, executedSteps);
-                    if (continuation?.done) {
-                      if (continuation.reply) {
-                        resultLines.push(continuation.reply);
-                      }
-                      break;
-                    }
-                    if (continuation?.nextStep) {
-                      queuedSteps.push(continuation.nextStep);
-                      todos.push({
-                        id: continuation.nextStep.id,
-                        title: continuation.nextStep.title,
-                        status: 'pending',
-                      });
-                      assistantMessage = {
-                        ...assistantMessage,
-                        todos: [...todos],
-                        toolSteps: [...toolSteps],
-                      };
-                      updateLastAssistantMessage(() => assistantMessage);
-                      continuationBudget -= 1;
-                    }
-                  } catch (continuationError) {
-                    console.warn('Continuation planner failed.', continuationError);
-                  }
-                }
-              }
-
-              const completedCount = todos.filter((todo) => todo.status === 'completed').length;
-              assistantMessage = {
-                ...assistantMessage,
-                resultSummary: stoppedByError
-                  ? `已完成 ${completedCount}/${todos.length} 步。\n\n${resultLines.map((line) => `- ${line}`).join('\n')}`
-                  : resultLines.map((line) => `- ${line}`).join('\n'),
-              };
-              updateLastAssistantMessage(() => assistantMessage);
+                updateLastAssistantMessage((message) => ({
+                  ...message,
+                  ...update,
+                  taskSnapshots: [...(message.taskSnapshots ?? []), taskSnapshots[taskSnapshots.length - 1]],
+                }));
+              },
             }
+          );
 
-            let newTitle = currentSessionTitle;
-            const isFirstRound = newMessages.filter((m) => m.role === 'user').length === 1;
-            if (isFirstRound) {
-              const generatedTitle = await generateTitle(userText, assistantMessage.text || plan.reply || '本地任务处理');
-              if (generatedTitle) {
-                newTitle = generatedTitle;
-                setCurrentSessionTitle(newTitle);
-              }
+          const assistantMessage: ChatMessage = {
+            role: 'ai',
+            agentTaskId: runResult.agentTaskId,
+            text: runResult.text || '',
+            todos: runResult.todos,
+            toolSteps: runResult.toolSteps,
+            approvalRequests: runResult.approvalRequests,
+            taskSnapshots,
+          };
+
+          setIsReplyStreaming(false);
+          clearPinReleaseTimeout();
+          pinUserMessageRef.current = false;
+
+          let newTitle = currentSessionTitle;
+          const isFirstRound = newMessages.filter((m) => m.role === 'user').length === 1;
+          if (isFirstRound) {
+            const generatedTitle = await generateTitle(
+              userText,
+              assistantMessage.text || '本地任务处理'
+            );
+            if (generatedTitle) {
+              newTitle = generatedTitle;
+              setCurrentSessionTitle(newTitle);
             }
-
-            await saveSession(currentSessionId, newTitle, [...newMessages, assistantMessage]);
-            return;
           }
+
+          await saveSession(currentSessionId, newTitle, [...newMessages, assistantMessage]);
+          return;
         } catch (plannerError) {
           console.warn('Agent planner failed, falling back to standard tool flow.', plannerError);
         }
@@ -1270,6 +1689,60 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 
       if (useTools) {
         requestPayload.tools = [
+          {
+            type: "function",
+            function: {
+              name: "write_todo",
+              description: "把当前任务拆成待办列表并写入 agent 任务视图。适用于用户明确要求先规划任务、列出 todo、分步执行。",
+              parameters: {
+                type: "object",
+                properties: {
+                  tasks: {
+                    type: "array",
+                    items: {
+                      anyOf: [
+                        { type: "string" },
+                        {
+                          type: "object",
+                          properties: {
+                            title: { type: "string", description: "任务标题" }
+                          },
+                          required: ["title"]
+                        }
+                      ]
+                    },
+                    description: "要写入的任务数组"
+                  }
+                },
+                required: ["tasks"]
+              }
+            }
+          },
+          {
+            type: "function",
+            function: {
+              name: "read_current_editor_state",
+              description: "读取当前编辑器状态，包括当前 tab、标题、当前文件和正文内容。适用于用户询问当前创作区文案或当前正文是什么。",
+              parameters: {
+                type: "object",
+                properties: {}
+              }
+            }
+          },
+          {
+            type: "function",
+            function: {
+              name: "switch_content_tab",
+              description: "切换创作内容 tab。仅支持“动态(post) / 文章(article) / 播客(podcast)”。",
+              parameters: {
+                type: "object",
+                properties: {
+                  contentType: { type: "string", description: "目标 tab，可用 post/article/podcast 或 动态/文章/播客" }
+                },
+                required: ["contentType"]
+              }
+            }
+          },
           {
             type: "function",
             function: {
@@ -1324,6 +1797,21 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                   fileName: { type: "string", description: "要删除的文件名，如 obsolete.md" }
                 },
                 required: ["fileName"]
+              }
+            }
+          },
+          {
+            type: "function",
+            function: {
+              name: "search_web",
+              description: "使用 Tavily 搜索网络信息。适用于联网研究、查找最新资料、查询网页信息。",
+              parameters: {
+                type: "object",
+                properties: {
+                  query: { type: "string", description: "搜索查询词" },
+                  maxResults: { type: "number", description: "最多返回结果数，默认 5" }
+                },
+                required: ["query"]
               }
             }
           },
@@ -1418,6 +1906,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       let aiReasoning = '';
       let toolCallName = '';
       let toolCallArgs = '';
+      const toolCallSnapshots: TaskSnapshot[] = [];
       
       while (true) {
         const { done, value } = await reader.read();
@@ -1457,6 +1946,10 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
         }
       }
 
+      const toolCallApprovals: AgentApprovalRequest[] = [];
+      let toolCallTodos: TodoItem[] | undefined;
+      let toolCallSteps: ToolStepRecord[] | undefined;
+
       // Execute tool call if any
       if (toolCallName && toolCallArgs) {
         try {
@@ -1464,8 +1957,88 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
           let actionResultMsg = '';
           const snapshot = getAppSnapshot();
           const fileNames = snapshot.files.map((f) => f.name);
+          const toolStepId = `fallback-tool-${Date.now()}`;
+
+          if (toolCallName !== 'write_todo') {
+            toolCallSteps = [
+              {
+                id: toolStepId,
+                parentTodoId: toolCallTodos?.[0]?.id,
+                toolName: toolCallName as LocalToolName,
+                summary: toolCallName,
+                input: JSON.stringify(args, null, 2),
+                status: 'running',
+              },
+            ];
+            setMessages(prev => {
+              const updated = [...prev];
+              const last = updated[updated.length - 1];
+              if (last?.role === 'ai') {
+                updated[updated.length - 1] = {
+                  ...last,
+                  toolSteps: toolCallSteps,
+                  taskSnapshots: appendTaskSnapshot(last.taskSnapshots, {
+                    text: last.text,
+                    reasoning: last.reasoning,
+                    todos: last.todos,
+                    toolSteps: toolCallSteps,
+                    approvalRequests: last.approvalRequests,
+                  }),
+                };
+              }
+              return updated;
+            });
+            toolCallSnapshots.push({
+              text: aiText || '正在执行操作...',
+              reasoning: aiReasoning,
+              todos: toolCallTodos,
+              toolSteps: toolCallSteps,
+            });
+          }
           
-          if (toolCallName === 'open_local_file' && appContext?.onOpenFile) {
+          if (
+            toolCallName === 'write_todo' ||
+            toolCallName === 'read_current_editor_state' ||
+            toolCallName === 'switch_content_tab'
+          ) {
+            const result = await executeLocalTool(toolCallName as LocalToolName, args);
+            actionResultMsg = result.output;
+            if (result.todos?.length) {
+              toolCallTodos = result.todos;
+              setMessages(prev => {
+                const updated = [...prev];
+                const last = updated[updated.length - 1];
+                if (last?.role === 'ai') {
+                  const nextTodos = result.todos;
+                  updated[updated.length - 1] = {
+                    ...last,
+                    todos: nextTodos,
+                    taskSnapshots: appendTaskSnapshot(last.taskSnapshots, {
+                      text: last.text,
+                      reasoning: last.reasoning,
+                      todos: nextTodos,
+                      toolSteps: last.toolSteps,
+                      approvalRequests: last.approvalRequests,
+                    }),
+                  };
+                }
+                return updated;
+              });
+              toolCallSnapshots.push({
+                text: aiText || actionResultMsg,
+                reasoning: aiReasoning,
+                todos: result.todos,
+              });
+            }
+            if (toolCallSteps?.length) {
+              toolCallSteps[0] = {
+                ...toolCallSteps[0],
+                parentTodoId: result.todos?.[0]?.id,
+                output: result.output,
+                status: result.status,
+              };
+            }
+          } else if (toolCallName === 'open_local_file' && appContext?.onOpenFile) {
             const resolved = resolveFileEntry(snapshot.files, String(args.fileName || ''));
             if (!resolved.entry) {
               actionResultMsg = resolved.error || '未找到文件。';
@@ -1504,20 +2077,42 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
               appContext.onDeleteFile(resolved.entry.name);
               actionResultMsg = `已为您删除文件：${resolved.entry.name}`;
             }
-          } else if (toolCallName === 'transform_editor_content') {
-            const result = await executeLocalTool('transform_editor_content', args);
+          } else if (toolCallName === 'search_web') {
+            const result = await executeLocalTool(toolCallName as LocalToolName, args);
             actionResultMsg = result.output;
-          } else if (toolCallName === 'apply_editor_content') {
-            const updatedParts: string[] = [];
-            if (typeof args.title === 'string' && args.title.trim()) {
-              appContext?.onApplyTitle?.(args.title);
-              updatedParts.push(`标题已更新为《${args.title}》`);
+          } else if (toolCallName === 'transform_editor_content' || toolCallName === 'apply_editor_content') {
+            const result = await executeLocalTool(toolCallName as LocalToolName, args);
+            actionResultMsg = result.output;
+            if (result.approvalDraft) {
+              const approval = await createApprovalRequest(result.approvalDraft, currentSessionId);
+              toolCallApprovals.push(approval);
+              setMessages(prev => {
+                const updated = [...prev];
+                const last = updated[updated.length - 1];
+                if (last?.role === 'ai') {
+                  const nextApprovals = [...(last.approvalRequests || []), approval];
+                  updated[updated.length - 1] = {
+                    ...last,
+                    approvalRequests: nextApprovals,
+                    taskSnapshots: appendTaskSnapshot(last.taskSnapshots, {
+                      text: last.text,
+                      reasoning: last.reasoning,
+                      todos: last.todos,
+                      toolSteps: last.toolSteps,
+                      approvalRequests: nextApprovals,
+                    }),
+                  };
+                  void saveSession(currentSessionId, currentSessionTitle, updated);
+                }
+                return updated;
+              });
+              toolCallSnapshots.push({
+                text: aiText || actionResultMsg,
+                reasoning: aiReasoning,
+                todos: toolCallTodos,
+                approvalRequests: [approval],
+              });
             }
-            if (typeof args.content === 'string' && args.content.trim()) {
-              appContext?.onApplyContent?.(args.content);
-              updatedParts.push(`正文已更新，长度 ${args.content.length} 字`);
-            }
-            actionResultMsg = updatedParts.length > 0 ? updatedParts.join('；') : '没有可写入编辑器的内容。';
           } else if (toolCallName === 'select_publish_platforms' && appContext?.onSelectPlatforms) {
             const currentSelected = getAppSnapshot().selectedPlatforms || [];
             // Merge current selections with new ones to avoid overwriting existing ones, making sure it's a unique list
@@ -1540,20 +2135,49 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
           }
 
           if (actionResultMsg) {
+             if (toolCallSteps?.length) {
+               toolCallSteps[0] = {
+                 ...toolCallSteps[0],
+                 output: actionResultMsg,
+                 status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
+               };
+             }
              aiText = actionResultMsg + '\n\n' + aiText;
              setMessages(prev => {
                const updated = [...prev];
+               const last = updated[updated.length - 1];
                updated[updated.length - 1] = {
                  ...updated[updated.length - 1],
                  text: aiText,
+                 toolSteps: toolCallSteps || last?.toolSteps,
+                 taskSnapshots: last?.role === 'ai'
+                   ? appendTaskSnapshot(last.taskSnapshots, {
+                       text: aiText,
+                       reasoning: aiReasoning,
+                       todos: last.todos,
+                       toolSteps: toolCallSteps || last.toolSteps,
+                       approvalRequests: last.approvalRequests,
+                     })
+                   : last?.taskSnapshots,
                };
                return updated;
+             });
+             toolCallSnapshots.push({
+               text: aiText,
+               reasoning: aiReasoning,
+               todos: toolCallTodos,
+               toolSteps: toolCallSteps,
+                approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
              });
           }
         } catch(e) {
           console.error("Tool execution failed", e);
         }
       }
+
+      setIsReplyStreaming(false);
+      clearPinReleaseTimeout();
+      pinUserMessageRef.current = false;
 
       let newTitle = currentSessionTitle;
       const isFirstRound = newMessages.filter(m => m.role === 'user').length === 1;
@@ -1565,15 +2189,28 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
         }
       }
 
-      let currentMsgsWithMainAi = [...newMessages, { role: 'ai' as const, text: aiText, reasoning: aiReasoning }];
+      let currentMsgsWithMainAi = [
+        ...newMessages,
+        {
+          role: 'ai' as const,
+          text: aiText,
+          reasoning: aiReasoning,
+          todos: toolCallTodos,
+          toolSteps: toolCallSteps,
+          approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
+          taskSnapshots: toolCallSnapshots,
+        },
+      ];
+      const assistantMessageIndex = currentMsgsWithMainAi.length - 1;
       await saveSession(currentSessionId, newTitle, currentMsgsWithMainAi);
+      setIsLoading(false);
 
       // Generate suggested questions after the main response
       setIsGeneratingSuggestions(true);
       try {
         const suggestionPrompt = appContext ? `基于以下用户的应用状态、当前正在创作的内容以及聊天记录，请为用户推荐3个他们接下来可能最想问你的问题（必须与内容创作、排版、发布、灵感等相关）。
 状态：
-- 当前编辑模式：${appContext.contentType === 'post' ? '动态' : '文章'}
+- 当前编辑模式：${CONTENT_TYPE_LABELS[(appContext.contentType as ContentType)] || appContext.contentType}
 - 标题：${appContext.title || '无'}
 - 内容摘要：${appContext.content ? appContext.content.slice(0, 200) + '...' : '无'}
 - 本地文件列表：${appContext.files.map(f => f.name).join(', ') || '无'}
@@ -1609,7 +2246,11 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
           if (questions.length > 0) {
             setMessages(prev => {
               const updated = [...prev];
-              updated[updated.length - 1] = { ...updated[updated.length - 1], suggestedQuestions: questions.slice(0, 3) };
+              const targetMessage = updated[assistantMessageIndex];
+              if (!targetMessage || targetMessage.role !== 'ai') {
+                return prev;
+              }
+              updated[assistantMessageIndex] = { ...targetMessage, suggestedQuestions: questions.slice(0, 3) };
               saveSession(currentSessionId, newTitle, updated);
               return updated;
             });
@@ -1626,6 +2267,9 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
         return updated;
       });
     } finally {
+      setIsReplyStreaming(false);
+      clearPinReleaseTimeout();
+      pinUserMessageRef.current = false;
       setIsLoading(false);
     }
   };
@@ -1782,72 +2426,109 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
             </div>
           )}
 
-          <div ref={messagesContainerRef} className="minimal-scrollbar" style={{ position: 'relative', flex: 1, padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', scrollBehavior: 'smooth' }}>
-            {messages.map((msg, idx) => (
-              <div key={idx} className={msg.role === 'user' ? 'chat-bubble-user' : ''} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.role === 'user' ? '85%' : '100%', display: 'flex', flexDirection: 'column', gap: '12px', width: msg.role === 'ai' ? '100%' : 'auto' }}>
-              {msg.role === 'ai' && msg.reasoning && (
-                <ReasoningBlock
-                  reasoning={msg.reasoning}
-                  label={msg.reasoningLabel}
-                  isStreaming={isLoading && idx === messages.length - 1 && !msg.resultSummary}
-                />
-              )}
-                                              {(msg.text || msg.intro || msg.resultSummary || msg.todos?.length || msg.toolSteps?.length || (msg.role === 'ai' && !msg.text && !msg.reasoning && !msg.intro && !msg.resultSummary)) && (
-                                                <div style={{ display: 'flex', width: '100%' }}>
-                                                  <div style={{ flex: 1, minWidth: 0, padding: msg.role === 'user' ? '10px 14px' : '2px 0', borderRadius: '12px', fontSize: 13, lineHeight: 1.6, color: msg.role === 'user' ? '#fff' : 'var(--c-fg)', background: msg.role === 'user' ? '#18181B' : 'transparent', borderBottomRightRadius: msg.role === 'user' ? '4px' : '12px', borderBottomLeftRadius: msg.role === 'ai' ? '4px' : '12px' }}>
-                                                    {msg.role === 'ai' ? (
-                                                      <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                                        {!msg.text && !msg.reasoning && !msg.intro && !msg.resultSummary && !msg.todos?.length && !msg.toolSteps?.length && isLoading && idx === messages.length - 1 ? (
-                                                          <TypingIndicator />
-                                                        ) : (
-                                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                                            {msg.intro && (
-                                                              <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.intro)} />
-                                                            )}
-                                                            {msg.todos && msg.todos.length > 0 ? (
-                                                              <TodoBlock todos={msg.todos} toolSteps={msg.toolSteps} />
-                                                            ) : (
-                                                              msg.toolSteps && msg.toolSteps.length > 0 ? <ToolStepsBlock steps={msg.toolSteps} /> : null
-                                                            )}
-                                                            {msg.text && <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.text)} />}
-                                                            {msg.resultSummary && (
-                                                              <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.resultSummary)} />
-                                                            )}
-                                                            {(msg.text || msg.resultSummary) && !isLoading && (
-                                                              <div style={{ display: 'flex', gap: '4px', marginTop: '8px', opacity: 0.7 }}>
-                                                                <button onClick={() => handleCopy(msg.resultSummary || msg.text, idx)} title="复制" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: copiedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
-                                                                  {copiedId === idx ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>}
-                                                                </button>
-                                                                <button onClick={() => handleApply(msg.resultSummary || msg.text, idx)} title="应用到编辑器" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: appliedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
-                                                                  {appliedId === idx ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>}
-                                                                </button>
-                                                              </div>
-                                                            )}
-                                                          </div>
-                                                        )}
-                        {msg.suggestedQuestions && msg.suggestedQuestions.length > 0 && (
-                          <div style={{ marginTop: '16px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--c-fg-muted)', marginBottom: '8px' }}><span>💡</span><span>你可能想继续问：</span></div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                              {msg.suggestedQuestions.map((question, qIdx) => (
-                                <button key={qIdx} onClick={() => handleSuggestionClick(question)} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 8px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--c-fg-muted)', fontSize: '13px', cursor: 'pointer', textAlign: 'left', width: 'fit-content', transition: 'all 0.2s' }} onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg)'; (e.currentTarget as HTMLButtonElement).style.background = 'var(--c-elevated)'; }} onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg-muted)'; (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}>
-                                  <span>{question}</span><span style={{ color: 'var(--c-fg-subtle)' }}>→</span>
-                                </button>
-                              ))}
+          <div ref={messagesContainerRef} className="minimal-scrollbar" style={{ position: 'relative', flex: 1, padding: '18px 18px 12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', scrollBehavior: 'smooth' }}>
+            {hasHierarchicalTaskMode ? (
+              <HierarchicalTaskView
+                messages={messages}
+                isStreaming={isReplyStreaming}
+                renderMarkdown={renderMarkdown}
+                copiedActive={copiedId !== null}
+                appliedActive={appliedId !== null}
+                onCopy={handleCopy}
+                onApply={handleApply}
+                onSuggestionClick={handleSuggestionClick}
+                onApprovalAction={(messageIndex, approval, nextStatus) => {
+                  void handleApprovalAction(messageIndex, approval, nextStatus);
+                }}
+              />
+            ) : (
+              messages.map((msg, idx) => {
+                const isPinnedStreamingAssistant =
+                  msg.role === 'ai' && idx === messages.length - 1 && isReplyStreaming;
+                const isPinnedStreamingUser =
+                  msg.role === 'user' &&
+                  idx === messages.length - 2 &&
+                  messages[messages.length - 1]?.role === 'ai' &&
+                  isReplyStreaming;
+
+                return (
+                  <div key={idx} className={msg.role === 'user' ? 'chat-bubble-user' : ''} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: msg.role === 'user' ? '85%' : '100%', display: 'flex', flexDirection: 'column', gap: '12px', width: msg.role === 'ai' ? '100%' : 'auto', minHeight: isPinnedStreamingAssistant ? `${PINNED_REPLY_RESERVE_HEIGHT}px` : undefined, position: isPinnedStreamingUser ? 'sticky' : 'relative', top: isPinnedStreamingUser ? `${PINNED_USER_TOP_OFFSET}px` : undefined, zIndex: isPinnedStreamingUser ? 2 : undefined }}>
+                    {msg.role === 'ai' && msg.reasoning && !messageHasTaskStructure(msg) && (
+                      <ReasoningBlock
+                        reasoning={msg.reasoning}
+                        label={msg.reasoningLabel}
+                        isStreaming={isReplyStreaming && idx === messages.length - 1 && !msg.resultSummary}
+                      />
+                    )}
+                    {(msg.text || msg.intro || msg.resultSummary || msg.todos?.length || msg.toolSteps?.length || (msg.role === 'ai' && !msg.text && !msg.reasoning && !msg.intro && !msg.resultSummary)) && (
+                      <div style={{ display: 'flex', width: '100%' }}>
+                        <div style={{ flex: 1, minWidth: 0, padding: msg.role === 'user' ? '10px 14px' : '2px 0', borderRadius: '12px', fontSize: 13, lineHeight: 1.6, color: msg.role === 'user' ? '#fff' : 'var(--c-fg)', background: msg.role === 'user' ? '#18181B' : 'transparent', borderBottomRightRadius: msg.role === 'user' ? '4px' : '12px', borderBottomLeftRadius: msg.role === 'ai' ? '4px' : '12px' }}>
+                          {msg.role === 'ai' ? (
+                            <div style={{ display: 'flex', flexDirection: 'column' }}>
+                              {!msg.text && !msg.reasoning && !msg.intro && !msg.resultSummary && isReplyStreaming && idx === messages.length - 1 ? (
+                                <TypingIndicator />
+                              ) : (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                  {msg.intro && (
+                                    <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.intro)} />
+                                  )}
+                                  {msg.approvalRequests && msg.approvalRequests.length > 0 && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                      {msg.approvalRequests.map((approval) => (
+                                        <ApprovalCard
+                                          key={approval.id}
+                                          approval={approval}
+                                          onAccept={(entry) => {
+                                            void handleApprovalAction(idx, entry, 'accepted');
+                                          }}
+                                          onReject={(entry) => {
+                                            void handleApprovalAction(idx, entry, 'rejected');
+                                          }}
+                                        />
+                                      ))}
+                                    </div>
+                                  )}
+                                  {msg.text && <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.text)} />}
+                                  {msg.resultSummary && (
+                                    <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.resultSummary)} />
+                                  )}
+                                  {(msg.text || msg.resultSummary) && !(isReplyStreaming && idx === messages.length - 1 && !msg.resultSummary) && (
+                                    <div style={{ display: 'flex', gap: '4px', marginTop: '8px', opacity: 0.7 }}>
+                                      <button onClick={() => handleCopy(msg.resultSummary || msg.text, idx)} title="复制" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: copiedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
+                                        {copiedId === idx ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>}
+                                      </button>
+                                      <button onClick={() => handleApply(msg.resultSummary || msg.text, idx)} title="应用到编辑器" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: appliedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
+                                        {appliedId === idx ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              {msg.suggestedQuestions && msg.suggestedQuestions.length > 0 && (
+                                <div style={{ marginTop: '16px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--c-fg-muted)', marginBottom: '8px' }}><span>💡</span><span>你可能想继续问：</span></div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                    {msg.suggestedQuestions.map((question, qIdx) => (
+                                      <button key={qIdx} onClick={() => handleSuggestionClick(question)} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 8px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--c-fg-muted)', fontSize: '13px', cursor: 'pointer', textAlign: 'left', width: 'fit-content', transition: 'all 0.2s' }} onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg)'; (e.currentTarget as HTMLButtonElement).style.background = 'var(--c-elevated)'; }} onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg-muted)'; (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}>
+                                        <span>{question}</span><span style={{ color: 'var(--c-fg-subtle)' }}>→</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        )}
+                          ) : <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>}
+                        </div>
                       </div>
-                    ) : <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>}
+                    )}
                   </div>
-                </div>
-              )}
-            </div>
-            ))}
+                );
+              })
+            )}
             <div ref={messagesEndRef} />
           </div>
 
-          <div style={{ padding: '16px', flexShrink: 0 }}>
+          <div style={{ padding: '0 16px 12px', flexShrink: 0 }}>
             <form onSubmit={handleSendMessage} style={{ display: 'flex', flexDirection: 'column', borderRadius: '24px', border: '1px solid var(--c-border)', background: 'var(--c-canvas)', padding: '12px', gap: '8px', transition: 'border-color 0.2s' }} onFocus={(e) => e.currentTarget.style.borderColor = 'var(--c-fg-muted)'} onBlur={(e) => e.currentTarget.style.borderColor = 'var(--c-border)'}>
               <textarea
                 ref={inputRef}
