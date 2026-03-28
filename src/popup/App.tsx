@@ -586,7 +586,7 @@ export const App: React.FC = () => {
         <div style={{
           overflow: 'hidden',
           display: 'flex', flexDirection: 'column', gap: 14,
-          paddingTop: 36, paddingBottom: 24,
+          paddingTop: 20, paddingBottom: 24,
         }}>
           <div style={{ flexShrink: 0 }}>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>本地文件</h2>
@@ -626,7 +626,7 @@ export const App: React.FC = () => {
           onScroll={editorScroll.handleScroll}
           style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}
         >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '36px 0 60px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '20px 0 60px' }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>创作内容</h2>
             <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
@@ -704,7 +704,7 @@ export const App: React.FC = () => {
         <div style={{
           overflow: 'hidden',
           display: 'flex', flexDirection: 'column', gap: 14,
-          paddingTop: 36, paddingBottom: 24,
+          paddingTop: 20, paddingBottom: 24,
         }}>
           <div style={{ flexShrink: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

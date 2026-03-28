@@ -44,6 +44,9 @@ interface FileNode {
 
 type TreeNode = FolderNode | FileNode;
 
+const selectedRowBackground = 'color-mix(in srgb, var(--c-elevated) 84%, var(--c-surface) 16%)';
+const selectedRowHoverBackground = 'color-mix(in srgb, var(--c-elevated) 88%, var(--c-surface) 12%)';
+
 const buildTree = (files: FileEntry[], folders: string[]): TreeNode[] => {
   const root: FolderNode = { kind: 'folder', name: '', path: '', children: [] };
   const ensureFolder = (path: string) => {
@@ -231,15 +234,14 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
         padding: '6px 10px', cursor: 'pointer',
         borderRadius: 8, margin: '1px 4px',
         paddingLeft: 10 + depth * 16,
-        borderLeft: isActive ? '2px solid var(--c-accent)' : '2px solid transparent',
-        background: isActive ? 'var(--c-elevated)' : 'transparent',
-        transition: 'background .1s',
+        background: isActive ? selectedRowBackground : 'transparent',
+        transition: 'background .12s ease',
         position: 'relative',
       }}
     >
       {/* file icon */}
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-        style={{ flexShrink: 0, color: isActive ? 'var(--c-accent)' : 'var(--c-fg-subtle)' }}>
+        style={{ flexShrink: 0, color: isActive ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)' }}>
         <path d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2z"/>
         <polyline points="9 2 9 6 13 6"/>
       </svg>
@@ -248,8 +250,8 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
         title={displayName}
         style={{
           flex: 1, fontSize: 12.5, lineHeight: '1.4',
-          color: isActive ? 'var(--c-accent)' : 'var(--c-fg)',
-          fontWeight: isActive ? 500 : 400,
+          color: 'var(--c-fg)',
+          fontWeight: isActive ? 600 : 400,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}
       >
@@ -335,9 +337,8 @@ const FolderItem: React.FC<FolderItemProps> = ({
       gap: 4,
       padding: '0 4px',
       borderRadius: 8,
-      borderLeft: isSelected ? '2px solid var(--c-accent)' : '2px solid transparent',
-      background: isSelected ? 'var(--c-elevated)' : 'transparent',
-      transition: 'background .1s',
+      background: isSelected ? selectedRowBackground : 'transparent',
+      transition: 'background .12s ease',
     }}
     title={path}
   >
@@ -388,12 +389,12 @@ const FolderItem: React.FC<FolderItemProps> = ({
         paddingLeft: depth * 16,
         border: 'none',
         background: 'transparent',
-        color: isSelected ? 'var(--c-accent)' : 'var(--c-fg)',
+        color: 'var(--c-fg)',
         textAlign: 'left',
         cursor: 'pointer',
       }}
     >
-      <svg width="13" height="13" viewBox="0 0 20 20" fill={isSelected ? 'var(--c-accent)' : 'var(--c-fg-subtle)'} style={{ flexShrink: 0 }}>
+      <svg width="13" height="13" viewBox="0 0 20 20" fill={isSelected ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)'} style={{ flexShrink: 0 }}>
         <path d="M2 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/>
       </svg>
       <span
@@ -403,8 +404,8 @@ const FolderItem: React.FC<FolderItemProps> = ({
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
           fontSize: 12.5,
-          color: isSelected ? 'var(--c-accent)' : 'var(--c-fg)',
-          fontWeight: isSelected ? 500 : 400,
+          color: 'var(--c-fg)',
+          fontWeight: isSelected ? 600 : 400,
         }}
       >
         {name}
@@ -601,6 +602,9 @@ export const FileTree: React.FC<FileTreeProps> = ({
         .ft-item-row:hover {
           background: var(--c-elevated) !important;
         }
+        .ft-item-row[data-selected="true"]:hover {
+          background: ${selectedRowHoverBackground} !important;
+        }
       `}</style>
 
       {/* Card wrapper — matches the style of other panels */}
@@ -622,7 +626,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
           flexShrink: 0,
         }}>
           {/* Folder icon */}
-          <svg width="15" height="15" viewBox="0 0 20 20" fill="var(--c-accent)" style={{ flexShrink: 0 }}>
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="var(--c-fg-subtle)" style={{ flexShrink: 0 }}>
             <path d="M2 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/>
           </svg>
 

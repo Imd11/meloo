@@ -79,11 +79,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const [reviewDecisions, setReviewDecisions] = useState<Record<string, ReviewDecision>>({});
   const [hoveredReviewBlockId, setHoveredReviewBlockId] = useState<string | null>(null);
   const nextArticleMode: ArticleEditorMode = articleMode === 'visual' ? 'source' : 'visual';
-  const normalizedFileName = activeFileName ? stripMarkdownExtension(activeFileName).trim() : '';
-  const normalizedTitle = title.trim();
-  const showFileNameLabel = Boolean(
-    activeFileName && (!normalizedTitle || normalizedFileName !== normalizedTitle)
-  );
+  const showFileNameLabel = Boolean(activeFileName);
   const statusLabel =
     fileSyncState === 'saving'
       ? '保存中...'
@@ -519,33 +515,38 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
               {showFileNameLabel && (
                 <div
                   style={{
-                    marginBottom: 2,
-                    fontSize: 11,
-                    color: 'var(--c-fg-subtle)',
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontSize: 15,
+                    fontWeight: 600,
+                    color: 'var(--c-fg)',
+                    lineHeight: 1.35,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {activeFileName}
                 </div>
               )}
-              <input
-                type="text"
-                value={displayTitle}
-                onChange={(e) => onTitleChange(e.target.value)}
-                readOnly={reviewReadOnly}
-                placeholder="输入标题..."
-                style={{
-                  width: '100%',
-                  padding: 0,
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--c-fg)',
-                  fontSize: 15,
-                  fontWeight: 600,
-                  outline: 'none',
-                  opacity: reviewReadOnly ? 0.92 : 1,
-                }}
-              />
+              {!showFileNameLabel && (
+                <input
+                  type="text"
+                  value={displayTitle}
+                  onChange={(e) => onTitleChange(e.target.value)}
+                  readOnly={reviewReadOnly}
+                  placeholder="输入标题..."
+                  style={{
+                    width: '100%',
+                    padding: 0,
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--c-fg)',
+                    fontSize: 15,
+                    fontWeight: 600,
+                    outline: 'none',
+                    opacity: reviewReadOnly ? 0.92 : 1,
+                  }}
+                />
+              )}
             </div>
             {statusLabel && (
               <span

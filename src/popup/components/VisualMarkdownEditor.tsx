@@ -124,6 +124,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 const BLOCK_PLACEHOLDER = '输入正文，或者输入 / 调出块命令';
 const FLOATING_MENU_MARGIN = 12;
 const FLOATING_MENU_MAX_HEIGHT = 420;
+const INLINE_BUBBLE_SHOW_DELAY_MS = 50;
 
 const getHandleTop = (block: MarkdownBlock): number => {
   switch (block.type) {
@@ -781,6 +782,34 @@ const createBlockFromCommand = (block: MarkdownBlock, command: TurnIntoAction): 
   }
 };
 
+const getTurnIntoActionForBlock = (block: MarkdownBlock | null | undefined): TurnIntoAction | null => {
+  if (!block) return null;
+
+  switch (block.type) {
+    case 'paragraph':
+      return 'paragraph';
+    case 'heading':
+      if (block.level === 1) return 'heading-1';
+      if (block.level === 2) return 'heading-2';
+      if (block.level === 3) return 'heading-3';
+      return null;
+    case 'blockquote':
+      return 'blockquote';
+    case 'bulleted-list':
+      return 'bulleted-list';
+    case 'numbered-list':
+      return 'numbered-list';
+    case 'task-list':
+      return 'task-list';
+    case 'code-block':
+      return 'code-block';
+    case 'divider':
+      return 'divider';
+    case 'raw-markdown':
+      return null;
+  }
+};
+
 interface EditableBlockProps {
   block: MarkdownBlock;
   placeholder?: string;
@@ -937,8 +966,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             padding: '12px 0',
             borderRadius: 12,
             background: isActive ? 'var(--c-elevated)' : 'transparent',
-            boxShadow: isActive ? 'inset 0 0 0 1px color-mix(in srgb, var(--c-brand) 34%, var(--c-border))' : 'none',
-            transition: 'background .12s ease-out, box-shadow .12s ease-out',
+            transition: 'background .12s ease-out',
           }}
         >
           <div
@@ -959,8 +987,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             position: 'relative',
             borderRadius: 12,
             background: isActive ? 'var(--c-elevated)' : 'transparent',
-            boxShadow: isActive ? 'inset 0 0 0 1px color-mix(in srgb, var(--c-brand) 34%, var(--c-border))' : 'none',
-            transition: 'background .12s ease-out, box-shadow .12s ease-out',
+            transition: 'background .12s ease-out',
           }}
         >
           {showPlaceholder && emptyBlock && !isEditing && (
@@ -1070,6 +1097,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
                   : 'transparent',
               overflow: 'visible',
               whiteSpace: block.type === 'raw-markdown' && !rendersRawImagePreview ? 'pre-wrap' : undefined,
+              caretColor: isActive ? 'transparent' : undefined,
               fontFamily:
                 block.type === 'code-block' || (block.type === 'raw-markdown' && !rendersRawImagePreview)
                   ? "'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace"
@@ -1117,6 +1145,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const lastSerializedRef = useRef(content);
   const selectionInProgressRef = useRef(false);
   const inlineBubbleMouseSelectionRef = useRef(false);
+  const inlineBubbleShowTimerRef = useRef<number | null>(null);
   const forceSyncBlockIdsRef = useRef<Set<string>>(new Set());
   const shouldSyncRootFromNextInputRef = useRef(false);
   const menuScroll = useAutoHideScrollbar();
@@ -1131,7 +1160,12 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const [menuState, setMenuState] = useState<MenuState | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
   const [inlineBubble, setInlineBubble] = useState<InlineBubbleState | null>(null);
+  const [inlineBubbleVisible, setInlineBubbleVisible] = useState(false);
+  const [isPointerSelecting, setIsPointerSelecting] = useState(false);
   const [slashState, setSlashState] = useState<SlashState | null>(null);
+  const currentTurnInto = menuState
+    ? getTurnIntoActionForBlock(blocks.find((block) => block.id === menuState.blockId))
+    : null;
 
   useEffect(() => {
     blocksRef.current = blocks;
@@ -1214,6 +1248,62 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     if (!forceSyncBlockIdsRef.current.delete(blockId)) return;
     setForceSyncVersion((value) => value + 1);
   }, []);
+
+  const hideInlineBubble = useCallback(() => {
+    if (inlineBubbleShowTimerRef.current != null) {
+      window.clearTimeout(inlineBubbleShowTimerRef.current);
+      inlineBubbleShowTimerRef.current = null;
+    }
+    setInlineBubbleVisible(false);
+    setInlineBubble(null);
+  }, []);
+
+  const getInlineBubbleFromSelection = useCallback((): InlineBubbleState | null => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !rootRef.current) {
+      return null;
+    }
+
+    const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
+    if (selectedBlockIds.length === 0) {
+      return null;
+    }
+
+    const range = selection.getRangeAt(0);
+    if (!rootRef.current.contains(range.commonAncestorContainer)) {
+      return null;
+    }
+
+    const rect = range.getBoundingClientRect();
+    if (!rect.width && !rect.height) {
+      return null;
+    }
+
+    return {
+      top: rect.top - 46,
+      left: rect.left + rect.width / 2,
+    };
+  }, []);
+
+  const scheduleInlineBubbleFromSelection = useCallback(
+    (delay = INLINE_BUBBLE_SHOW_DELAY_MS): void => {
+      if (inlineBubbleShowTimerRef.current != null) {
+        window.clearTimeout(inlineBubbleShowTimerRef.current);
+      }
+
+      setInlineBubbleVisible(false);
+      inlineBubbleShowTimerRef.current = window.setTimeout(() => {
+        inlineBubbleShowTimerRef.current = null;
+        const nextBubble = getInlineBubbleFromSelection();
+        setInlineBubble(nextBubble);
+        if (!nextBubble) return;
+        window.requestAnimationFrame(() => {
+          setInlineBubbleVisible(true);
+        });
+      }, delay);
+    },
+    [getInlineBubbleFromSelection]
+  );
 
   const updateActiveEditingBlockFromSelection = useCallback(() => {
     const selection = window.getSelection();
@@ -2141,51 +2231,20 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     [applySlashCommand, requestForcedBlockSync, runInlineAction, slashState, updateBlocksAndFocus]
   );
 
-  const updateInlineBubbleFromSelection = useCallback((): void => {
-      const selection = document.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !rootRef.current) {
-        setInlineBubble(null);
-        return;
-      }
-
-      const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
-      if (selectedBlockIds.length === 0) {
-        setInlineBubble(null);
-        return;
-      }
-
-    const range = selection.getRangeAt(0);
-    if (!rootRef.current.contains(range.commonAncestorContainer)) {
-      setInlineBubble(null);
-      return;
-    }
-
-    const rect = range.getBoundingClientRect();
-    if (!rect.width && !rect.height) {
-      setInlineBubble(null);
-      return;
-    }
-
-      setInlineBubble({
-        top: rect.top - 46,
-        left: rect.left + rect.width / 2,
-      });
-  }, []);
-
   useEffect(() => {
     const handleSelectionChange = (): void => {
       updateActiveEditingBlockFromSelection();
       if (selectionInProgressRef.current) {
-        setInlineBubble(null);
+        hideInlineBubble();
         return;
       }
 
       if (!inlineBubbleMouseSelectionRef.current) {
-        setInlineBubble(null);
+        hideInlineBubble();
         return;
       }
 
-      updateInlineBubbleFromSelection();
+      scheduleInlineBubbleFromSelection();
     };
 
     const handleMouseDown = (event: MouseEvent): void => {
@@ -2196,13 +2255,15 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
       selectionInProgressRef.current = true;
       inlineBubbleMouseSelectionRef.current = true;
-      setInlineBubble(null);
+      setIsPointerSelecting(true);
+      hideInlineBubble();
     };
 
     const handleMouseUp = (): void => {
       if (!selectionInProgressRef.current) return;
       selectionInProgressRef.current = false;
-      requestAnimationFrame(() => updateInlineBubbleFromSelection());
+      setIsPointerSelecting(false);
+      requestAnimationFrame(() => scheduleInlineBubbleFromSelection());
     };
 
     document.addEventListener('mousedown', handleMouseDown, true);
@@ -2213,7 +2274,15 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       document.removeEventListener('mouseup', handleMouseUp, true);
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
-  }, [updateActiveEditingBlockFromSelection, updateInlineBubbleFromSelection]);
+  }, [hideInlineBubble, scheduleInlineBubbleFromSelection, updateActiveEditingBlockFromSelection]);
+
+  useEffect(() => {
+    return () => {
+      if (inlineBubbleShowTimerRef.current != null) {
+        window.clearTimeout(inlineBubbleShowTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent): void => {
@@ -2396,9 +2465,10 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           isEditing={activeEditingBlockId === block.id}
           shouldForceSync={forceSyncVersion >= 0 && forceSyncBlockIdsRef.current.has(block.id)}
           handleVisible={
-            hoveredBlockId === block.id ||
-            menuState?.blockId === block.id ||
-            pendingMenuBlockId === block.id
+            !isPointerSelecting &&
+            (hoveredBlockId === block.id ||
+              menuState?.blockId === block.id ||
+              pendingMenuBlockId === block.id)
           }
           handleHighlighted={menuState?.blockId === block.id || pendingMenuBlockId === block.id}
           isActive={menuState?.blockId === block.id || pendingMenuBlockId === block.id}
@@ -2468,14 +2538,28 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
                 border: 'none',
                 borderRadius: 9,
                 background:
-                  hoveredTurnInto === option.value ? 'var(--c-elevated)' : 'transparent',
+                  hoveredTurnInto === option.value || currentTurnInto === option.value
+                    ? 'var(--c-elevated)'
+                    : 'transparent',
                 color: 'var(--c-fg)',
                 textAlign: 'left',
                 padding: '9px 10px',
                 cursor: 'pointer',
+                position: 'relative',
               }}
             >
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{option.label}</div>
+              <div
+                style={{
+                  fontSize: 13,
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <span>{option.label}</span>
+              </div>
               <div style={{ fontSize: 11, color: 'var(--c-fg-muted)', marginTop: 2 }}>{option.description}</div>
             </button>
           ))}
@@ -2521,7 +2605,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             position: 'fixed',
             top: inlineBubble.top,
             left: inlineBubble.left,
-            transform: 'translateX(-50%)',
+            transform: inlineBubbleVisible
+              ? 'translateX(-50%) translateY(0) scale(1)'
+              : 'translateX(-50%) translateY(6px) scale(.985)',
             zIndex: 130,
             display: 'flex',
             alignItems: 'center',
@@ -2531,6 +2617,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             background: 'var(--c-nav)',
             border: '1px solid var(--c-border)',
             boxShadow: '0 16px 36px rgba(0,0,0,.32)',
+            opacity: inlineBubbleVisible ? 1 : 0,
+            pointerEvents: inlineBubbleVisible ? 'auto' : 'none',
+            transition: 'opacity .16s ease-out, transform .16s ease-out',
           }}
         >
           {INLINE_BUBBLE_ACTIONS.map((action) => (
