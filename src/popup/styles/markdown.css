@@ -7,7 +7,7 @@
   line-height: 1.75;
   color: var(--c-fg);
   word-break: break-word;
-  padding: 14px 18px 18px;
+  padding: 1px 18px 2px;
   min-height: 280px;
   overflow-y: auto;
 }

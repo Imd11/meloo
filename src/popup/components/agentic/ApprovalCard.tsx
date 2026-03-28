@@ -29,6 +29,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
   const statusMeta = STATUS_META[approval.status];
   const titleChanged = typeof approval.payload.title === 'string' && approval.payload.title.trim().length > 0;
   const contentLength = approval.payload.content?.length ?? 0;
+  const primaryActionLabel = approval.kind === 'content_apply' && approval.status === 'pending' ? '审阅修改' : '接受';
 
   return (
     <div
@@ -108,7 +109,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
             fontWeight: 600,
           }}
         >
-          接受
+          {primaryActionLabel}
         </button>
         <button
           type="button"

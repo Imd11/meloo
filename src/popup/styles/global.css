@@ -5,45 +5,49 @@
 /* ── CSS Design Tokens ─────────────────────────────────────────── */
 
 :root, [data-theme="dark"] {
-  --c-canvas:        #0d1117;
-  --c-surface:       #161b22;
-  --c-elevated:      #21262d;
-  --c-border:        #30363d;
-  --c-border-subtle: #21262d;
-  --c-fg:            #e6edf3;
-  --c-fg-muted:      #7d8590;
-  --c-fg-subtle:     #484f58;
-  --c-accent:        #238636;
-  --c-accent-hover:  #2ea043;
-  --c-accent-fg:     #3fb950;
-  --c-accent-muted:  #0f2b1a;
-  --c-link:          #58a6ff;
-  --c-danger:        #f85149;
-  --c-warning:       #d29922;
-  --c-nav:           #010409;
-  --c-success-glow:  rgba(35,134,54,.35);
-  --c-shadow-sm:     rgba(0,0,0,.4);
+  --c-canvas:        #0b0b0c;
+  --c-surface:       #121316;
+  --c-elevated:      #1a1c20;
+  --c-border:        #2a2d32;
+  --c-border-subtle: #1b1d21;
+  --c-fg:            #f3f4f6;
+  --c-fg-muted:      #a1a1aa;
+  --c-fg-subtle:     #6b7280;
+  --c-accent:        #2e3137;
+  --c-accent-hover:  #3a3e45;
+  --c-accent-fg:     #e5e7eb;
+  --c-accent-muted:  #1d2025;
+  --c-link:          #c8cbd2;
+  --c-danger:        #8a8f99;
+  --c-warning:       #7c8088;
+  --c-success:       #3a3e45;
+  --c-brand:         #d1d5db;
+  --c-nav:           #09090a;
+  --c-success-glow:  rgba(255,255,255,.10);
+  --c-shadow-sm:     rgba(0,0,0,.42);
 }
 
 [data-theme="light"] {
-  --c-canvas:        #ffffff;
-  --c-surface:       #f6f8fa;
-  --c-elevated:      #eaeef2;
-  --c-border:        #d0d7de;
-  --c-border-subtle: #eaeef2;
-  --c-fg:            #1f2328;
-  --c-fg-muted:      #636c76;
-  --c-fg-subtle:     #8c959f;
-  --c-accent:        #1a7f37;
-  --c-accent-hover:  #1f883d;
-  --c-accent-fg:     #1a7f37;
-  --c-accent-muted:  #dafbe1;
-  --c-link:          #0969da;
-  --c-danger:        #d1242f;
-  --c-warning:       #9a6700;
-  --c-nav:           #f6f8fa;
-  --c-success-glow:  rgba(26,127,55,.2);
-  --c-shadow-sm:     rgba(0,0,0,.12);
+  --c-canvas:        #f3f3f1;
+  --c-surface:       #fbfbfa;
+  --c-elevated:      #efefec;
+  --c-border:        #d7d7d4;
+  --c-border-subtle: #ecece8;
+  --c-fg:            #141518;
+  --c-fg-muted:      #666a73;
+  --c-fg-subtle:     #9498a1;
+  --c-accent:        #18191c;
+  --c-accent-hover:  #101114;
+  --c-accent-fg:     #2a2c31;
+  --c-accent-muted:  #ecece8;
+  --c-link:          #44474f;
+  --c-danger:        #6f737c;
+  --c-warning:       #81848c;
+  --c-success:       #18191c;
+  --c-brand:         #2a2c31;
+  --c-nav:           #f7f7f5;
+  --c-success-glow:  rgba(17,17,20,.10);
+  --c-shadow-sm:     rgba(15,15,18,.10);
 }
 
 /* ── Base ──────────────────────────────────────────────────────── */
@@ -64,8 +68,33 @@ html, body {
 #root { min-height: 100vh; }
 
 /* ── Scrollbar ─────────────────────────────────────────────────── */
-/* 仅对 div 应用自定义滚动条；html/body 保留 macOS overlay 滚动条（不占空间） */
 
-div::-webkit-scrollbar { width: 5px; }
-div::-webkit-scrollbar-track { background: transparent; }
-div::-webkit-scrollbar-thumb { background: var(--c-border); border-radius: 3px; }
+.auto-hide-scrollbar {
+  scrollbar-width: none;
+  scrollbar-color: transparent transparent;
+}
+
+.auto-hide-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.auto-hide-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.auto-hide-scrollbar::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  transition: background-color .18s ease, opacity .18s ease;
+  opacity: 0;
+}
+
+.auto-hide-scrollbar.is-scrolling {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--c-border) 88%, transparent) transparent;
+}
+
+.auto-hide-scrollbar.is-scrolling::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--c-border) 88%, transparent);
+  opacity: 1;
+}

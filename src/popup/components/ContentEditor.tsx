@@ -4,6 +4,14 @@ import { MediaUploader } from './MediaUploader';
 import { VisualMarkdownEditor } from './VisualMarkdownEditor';
 import { applyInlineMarkdownFormat } from '../lib/markdownInline';
 import type { FileSyncState } from '../hooks/useFileTree';
+import type { AgentApprovalRequest } from '../lib/agentRuntime';
+import {
+  applyStagedReviewDecisions,
+  buildStagedReviewDiff,
+  type ReviewChangeBlock,
+  type ReviewDecision,
+} from '../lib/reviewDiff';
+import { LightbulbIcon } from './agentic/icons';
 
 interface ContentEditorProps {
   contentType: ContentType;
@@ -13,6 +21,11 @@ interface ContentEditorProps {
   onContentChange: (v: string) => void;
   activeFileName?: string;
   fileSyncState?: FileSyncState;
+  stagedReview?: AgentApprovalRequest | null;
+  stagedReviewMatchesContext?: boolean;
+  onAcceptStagedReview?: (nextTitle?: string, nextContent?: string) => void;
+  onRejectStagedReview?: () => void;
+  onOpenStagedReviewSource?: () => void;
   coverImageDataUrl?: string;
   onCoverImageChange: (v: string | undefined) => void;
   imageDataUrls: string[];
@@ -34,6 +47,8 @@ const MODE_META: Record<ArticleEditorMode, { label: string; nextLabel: string }>
   source: { label: 'Source', nextLabel: 'Visual' },
 };
 
+const stripMarkdownExtension = (value: string): string => value.replace(/\.md$/i, '');
+
 export const ContentEditor: React.FC<ContentEditorProps> = ({
   contentType,
   title,
@@ -42,6 +57,11 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   onContentChange,
   activeFileName,
   fileSyncState = 'idle',
+  stagedReview = null,
+  stagedReviewMatchesContext = true,
+  onAcceptStagedReview,
+  onRejectStagedReview,
+  onOpenStagedReviewSource,
   coverImageDataUrl,
   onCoverImageChange,
   imageDataUrls,
@@ -54,8 +74,24 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const currentLength = content.length;
   const nearLimit = currentLength > limit * 0.9;
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const reviewHoverTimeoutRef = useRef<number | null>(null);
   const [articleMode, setArticleMode] = useState<ArticleEditorMode>('visual');
+  const [reviewDecisions, setReviewDecisions] = useState<Record<string, ReviewDecision>>({});
+  const [hoveredReviewBlockId, setHoveredReviewBlockId] = useState<string | null>(null);
   const nextArticleMode: ArticleEditorMode = articleMode === 'visual' ? 'source' : 'visual';
+  const normalizedFileName = activeFileName ? stripMarkdownExtension(activeFileName).trim() : '';
+  const normalizedTitle = title.trim();
+  const showFileNameLabel = Boolean(
+    activeFileName && (!normalizedTitle || normalizedFileName !== normalizedTitle)
+  );
+  const statusLabel =
+    fileSyncState === 'saving'
+      ? '保存中...'
+      : fileSyncState === 'saved'
+        ? '已保存'
+        : fileSyncState === 'error'
+          ? '保存失败'
+          : '';
 
   useEffect(() => {
     if (contentType !== 'article') {
@@ -63,7 +99,278 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     }
   }, [contentType]);
 
+  useEffect(() => {
+    setReviewDecisions({});
+  }, [stagedReview?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (reviewHoverTimeoutRef.current != null) {
+        window.clearTimeout(reviewHoverTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const reviewSourceTitle = stagedReview?.payload.sourceTitle ?? title;
+  const reviewSourceContent = stagedReview?.payload.sourceContent ?? content;
+  const reviewProposalTitle = stagedReview?.payload.title?.trim() ? stagedReview.payload.title : reviewSourceTitle;
+  const reviewProposalContent = stagedReview?.payload.content ?? reviewSourceContent;
+  const stagedReviewDiff = stagedReview
+    ? buildStagedReviewDiff(
+        reviewSourceTitle,
+        reviewProposalTitle,
+        reviewSourceContent,
+        reviewProposalContent,
+      )
+    : null;
+  const mergedReview = stagedReviewDiff
+    ? applyStagedReviewDecisions(reviewSourceTitle, reviewSourceContent, stagedReviewDiff, reviewDecisions)
+    : null;
+  const displayTitle = stagedReview && stagedReviewMatchesContext && mergedReview ? mergedReview.title : title;
+  const displayContent = stagedReview && stagedReviewMatchesContext && mergedReview ? mergedReview.content : content;
+  const reviewReadOnly = Boolean(stagedReview);
+  const reviewTitleChanged = Boolean(
+    stagedReview &&
+      stagedReview.payload.title?.trim() &&
+      stagedReview.payload.title.trim() !== (stagedReview.payload.sourceTitle ?? title).trim()
+  );
+  const reviewSourceLabel = stagedReview?.payload.sourceFileName?.trim() || activeFileName;
+  const acceptedChanges = stagedReviewDiff?.changeBlocks.filter((block) => reviewDecisions[block.id] === 'accepted').length ?? 0;
+  const rejectedChanges = stagedReviewDiff?.changeBlocks.filter((block) => reviewDecisions[block.id] === 'rejected').length ?? 0;
+  const pendingChanges = stagedReviewDiff?.changeBlocks.length
+    ? stagedReviewDiff.changeBlocks.length - acceptedChanges - rejectedChanges
+    : 0;
+
+  const setBlockDecision = (blockId: string, decision: ReviewDecision) => {
+    setReviewDecisions((current) => ({ ...current, [blockId]: decision }));
+  };
+
+  const handleApplyAcceptedChanges = () => {
+    if (!stagedReview || !mergedReview) return;
+    onAcceptStagedReview?.(mergedReview.title, mergedReview.content);
+  };
+
+  const handleAcceptAllChanges = () => {
+    if (!stagedReview) return;
+    onAcceptStagedReview?.(reviewProposalTitle, reviewProposalContent);
+  };
+
+  const getReviewDisplayText = (block: ReviewChangeBlock) => {
+    const decision = reviewDecisions[block.id];
+    if (decision === 'accepted') {
+      return block.newText || '〔已接受删除〕';
+    }
+    if (decision === 'rejected') {
+      return block.oldText || '〔已拒绝插入〕';
+    }
+    if (block.oldText.trim()) {
+      return block.oldText;
+    }
+    return '〔建议插入一句〕';
+  };
+
+  const getReviewBlockTone = (block: ReviewChangeBlock): React.CSSProperties => {
+    const decision = reviewDecisions[block.id];
+    if (decision === 'accepted') {
+      return {
+        background: 'color-mix(in srgb, var(--c-success) 10%, transparent)',
+        boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--c-success) 42%, transparent)',
+      };
+    }
+    if (decision === 'rejected') {
+      return {
+        background: 'color-mix(in srgb, var(--c-danger) 8%, transparent)',
+        boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--c-danger) 32%, transparent)',
+      };
+    }
+    return {
+      background: 'color-mix(in srgb, var(--c-link) 10%, transparent)',
+      boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--c-link) 40%, transparent)',
+    };
+  };
+
+  const keepReviewPopoverOpen = (blockId: string) => {
+    if (reviewHoverTimeoutRef.current != null) {
+      window.clearTimeout(reviewHoverTimeoutRef.current);
+      reviewHoverTimeoutRef.current = null;
+    }
+    setHoveredReviewBlockId(blockId);
+  };
+
+  const scheduleReviewPopoverClose = (blockId: string) => {
+    if (reviewHoverTimeoutRef.current != null) {
+      window.clearTimeout(reviewHoverTimeoutRef.current);
+    }
+    reviewHoverTimeoutRef.current = window.setTimeout(() => {
+      setHoveredReviewBlockId((current) => (current === blockId ? null : current));
+      reviewHoverTimeoutRef.current = null;
+    }, 120);
+  };
+
+  const renderReviewActionButton = (
+    blockId: string,
+    nextDecision: ReviewDecision,
+    active: boolean,
+  ) => (
+    <button
+      type="button"
+      aria-label={nextDecision === 'accepted' ? '接受此修改' : '拒绝此修改'}
+      onClick={() => setBlockDecision(blockId, nextDecision)}
+      style={{
+        minWidth: 54,
+        height: 30,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 999,
+        border: '1px solid color-mix(in srgb, var(--c-border) 78%, transparent)',
+        background: active
+          ? nextDecision === 'accepted'
+            ? 'var(--c-success)'
+            : 'var(--c-danger)'
+          : 'var(--c-canvas)',
+        color: active ? '#fff' : nextDecision === 'accepted' ? 'var(--c-success)' : 'var(--c-danger)',
+        cursor: 'pointer',
+        fontSize: 12,
+        fontWeight: 600,
+        padding: '0 12px',
+      }}
+    >
+      {nextDecision === 'accepted' ? '接受' : '拒绝'}
+    </button>
+  );
+
+  const renderHoverReviewPopover = (
+    block: ReviewChangeBlock,
+    label: string,
+  ) => {
+    const decision = reviewDecisions[block.id];
+    const suggestionText = block.newText.trim()
+      ? block.newText
+      : block.oldText.trim()
+        ? '建议删除这句话。'
+        : '建议在这里插入一句新内容。';
+
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 'calc(100% + 8px)',
+          zIndex: 6,
+          width: 'min(360px, 80vw)',
+          padding: '10px 12px',
+          borderRadius: 12,
+          background: 'var(--c-surface)',
+          border: '1px solid color-mix(in srgb, var(--c-border) 78%, transparent)',
+          boxShadow: '0 12px 28px rgba(0,0,0,0.12)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+        }}
+        onMouseEnter={() => keepReviewPopoverOpen(block.id)}
+        onMouseLeave={() => scheduleReviewPopoverClose(block.id)}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
+            {label}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {renderReviewActionButton(block.id, 'accepted', decision === 'accepted')}
+            {renderReviewActionButton(block.id, 'rejected', decision === 'rejected')}
+          </div>
+        </div>
+        <div style={{ fontSize: 12.5, lineHeight: 1.7, color: 'var(--c-fg)', whiteSpace: 'pre-wrap' }}>
+          {suggestionText}
+        </div>
+      </div>
+    );
+  };
+
+  const renderInlineReviewSentence = (block: ReviewChangeBlock, label: string) => {
+    const decision = reviewDecisions[block.id];
+    const isInsertion = !block.oldText.trim() && block.newText.trim().length > 0;
+    const isHovered = hoveredReviewBlockId === block.id;
+    const displayText = getReviewDisplayText(block);
+
+    return (
+      <span
+        key={block.id}
+        style={{ position: 'relative', display: 'inline' }}
+        onMouseEnter={() => keepReviewPopoverOpen(block.id)}
+        onMouseLeave={() => scheduleReviewPopoverClose(block.id)}
+      >
+        <span
+          style={{
+            display: 'inline',
+            whiteSpace: 'pre-wrap',
+            borderRadius: 8,
+            padding: isInsertion ? '1px 6px' : '1px 3px',
+            cursor: 'pointer',
+            transition: 'background 0.16s ease, box-shadow 0.16s ease',
+            ...getReviewBlockTone(block),
+          }}
+        >
+          {isInsertion ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--c-fg-muted)' }}>
+              <LightbulbIcon size={12} />
+              <span>{displayText}</span>
+            </span>
+          ) : (
+            displayText
+          )}
+        </span>
+        {isHovered && renderHoverReviewPopover(block, label)}
+      </span>
+    );
+  };
+
+  const renderInlineReviewFlow = () => (
+    <div
+      style={{
+        minHeight: contentType === 'article' ? 360 : 220,
+        padding: '16px 18px 18px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+        background: 'transparent',
+      }}
+    >
+      {stagedReviewDiff?.titleBlock && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            paddingBottom: 10,
+            borderBottom: '1px solid var(--c-border-subtle)',
+          }}
+        >
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
+            标题建议
+          </span>
+          {renderInlineReviewSentence(stagedReviewDiff.titleBlock, '建议标题')}
+        </div>
+      )}
+
+      <div style={{ fontSize: 13.5, lineHeight: 1.95, color: 'var(--c-fg)', whiteSpace: 'pre-wrap' }}>
+        {stagedReviewDiff?.contentBlocks.map((block) =>
+          block.kind === 'unchanged' ? (
+            <span key={block.id} style={{ whiteSpace: 'pre-wrap' }}>
+              {block.text}
+            </span>
+          ) : (
+            renderInlineReviewSentence(block, '建议改为')
+          ),
+        )}
+        {!stagedReviewDiff?.changeBlocks.length && displayContent}
+      </div>
+    </div>
+  );
+
   const handleSourceKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (reviewReadOnly) return;
     const metaOrCtrl = /Mac|iPhone|iPad/.test(navigator.platform) ? event.metaKey : event.ctrlKey;
     if (!metaOrCtrl) return;
 
@@ -102,6 +409,51 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   };
 
   const renderEditorBody = () => {
+    if (stagedReview) {
+      if (!stagedReviewMatchesContext) {
+        return (
+          <div
+            style={{
+              minHeight: contentType === 'article' ? 360 : 220,
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              background: 'transparent',
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
+              当前建议稿属于其他文件
+            </div>
+            <div style={{ fontSize: 13, lineHeight: 1.7, color: 'var(--c-fg-muted)', maxWidth: 560 }}>
+              这次 AI 修改基于 {reviewSourceLabel || '原始文稿'} 生成。为了避免把内容应用到错误文件，当前编辑区先保留现有正文。
+            </div>
+            {onOpenStagedReviewSource && (
+              <button
+                type="button"
+                onClick={onOpenStagedReviewSource}
+                style={{
+                  width: 'fit-content',
+                  border: '1px solid var(--c-border)',
+                  cursor: 'pointer',
+                  borderRadius: 999,
+                  padding: '7px 12px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  background: 'var(--c-canvas)',
+                  color: 'var(--c-fg)',
+                }}
+              >
+                切换到来源文件
+              </button>
+            )}
+          </div>
+        );
+      }
+
+      return renderInlineReviewFlow();
+    }
+
     if (contentType === 'article' && articleMode === 'visual') {
       return (
         <VisualMarkdownEditor
@@ -154,27 +506,51 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     >
       {showTitle && (
         <div>
-          {activeFileName && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                padding: '10px 18px 0',
-              }}
-            >
-              <span
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '8px 18px 10px',
+              borderBottom: '1px solid var(--c-border-subtle)',
+            }}
+          >
+            <div style={{ minWidth: 0, flex: 1 }}>
+              {showFileNameLabel && (
+                <div
+                  style={{
+                    marginBottom: 2,
+                    fontSize: 11,
+                    color: 'var(--c-fg-subtle)',
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  }}
+                >
+                  {activeFileName}
+                </div>
+              )}
+              <input
+                type="text"
+                value={displayTitle}
+                onChange={(e) => onTitleChange(e.target.value)}
+                readOnly={reviewReadOnly}
+                placeholder="输入标题..."
                 style={{
-                  fontSize: 11,
-                  color: 'var(--c-fg-subtle)',
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  width: '100%',
+                  padding: 0,
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--c-fg)',
+                  fontSize: 15,
+                  fontWeight: 600,
+                  outline: 'none',
+                  opacity: reviewReadOnly ? 0.92 : 1,
                 }}
-              >
-                {activeFileName}
-              </span>
+              />
+            </div>
+            {statusLabel && (
               <span
                 style={{
+                  flexShrink: 0,
                   fontSize: 11,
                   color:
                     fileSyncState === 'error'
@@ -184,33 +560,122 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                         : 'var(--c-fg-subtle)',
                 }}
               >
-                {fileSyncState === 'saving'
-                  ? '保存中...'
-                  : fileSyncState === 'saved'
-                    ? '已保存'
-                    : fileSyncState === 'error'
-                      ? '保存失败'
-                      : ''}
+                {statusLabel}
               </span>
-            </div>
-          )}
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => onTitleChange(e.target.value)}
-            placeholder="输入标题..."
-            style={{
-              width: '100%',
-              padding: activeFileName ? '10px 18px 14px' : '14px 18px',
-              background: 'transparent',
-              border: 'none',
-              borderBottom: '1px solid var(--c-border-subtle)',
-              color: 'var(--c-fg)',
-              fontSize: 15,
-              fontWeight: 600,
-              outline: 'none',
-            }}
-          />
+            )}
+          </div>
+        </div>
+      )}
+
+      {stagedReview && stagedReviewMatchesContext && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '8px 14px',
+            borderBottom: '1px solid var(--c-border-subtle)',
+            background: 'color-mix(in srgb, var(--c-canvas) 92%, var(--c-surface))',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
+              AI 审阅中
+            </span>
+            {reviewSourceLabel && (
+              <span
+                style={{
+                  fontSize: 11.5,
+                  color: 'var(--c-fg-muted)',
+                  padding: '4px 8px',
+                  borderRadius: 999,
+                  background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
+                }}
+              >
+                来源 {reviewSourceLabel}
+              </span>
+            )}
+            {reviewTitleChanged && (
+              <span
+                style={{
+                  fontSize: 11.5,
+                  color: 'var(--c-fg-muted)',
+                  padding: '4px 8px',
+                  borderRadius: 999,
+                  background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
+                }}
+              >
+                含标题修改
+              </span>
+            )}
+            {stagedReviewDiff && stagedReviewDiff.changeBlocks.length > 0 && (
+              <span
+                style={{
+                  fontSize: 11.5,
+                  color: 'var(--c-fg-muted)',
+                  padding: '4px 8px',
+                  borderRadius: 999,
+                  background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
+                }}
+              >
+                待处理 {pendingChanges}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={onRejectStagedReview}
+              style={{
+                border: '1px solid var(--c-border)',
+                cursor: 'pointer',
+                borderRadius: 10,
+                padding: '8px 12px',
+                fontSize: 12.5,
+                fontWeight: 600,
+                background: 'var(--c-canvas)',
+                color: 'var(--c-fg)',
+              }}
+            >
+              全部拒绝
+            </button>
+            <button
+              type="button"
+              onClick={handleAcceptAllChanges}
+              style={{
+                border: '1px solid #18181B',
+                cursor: 'pointer',
+                borderRadius: 10,
+                padding: '8px 12px',
+                fontSize: 12.5,
+                fontWeight: 600,
+                background: 'var(--c-canvas)',
+                color: 'var(--c-fg)',
+              }}
+            >
+              全部接受
+            </button>
+            <button
+              type="button"
+              disabled={acceptedChanges === 0}
+              onClick={handleApplyAcceptedChanges}
+              style={{
+                border: '1px solid #18181B',
+                cursor: acceptedChanges > 0 ? 'pointer' : 'default',
+                borderRadius: 10,
+                padding: '8px 12px',
+                fontSize: 12.5,
+                fontWeight: 600,
+                background: acceptedChanges > 0 ? '#18181B' : 'var(--c-elevated)',
+                color: acceptedChanges > 0 ? '#fff' : 'var(--c-fg-subtle)',
+              }}
+            >
+              应用已接受更改
+            </button>
+          </div>
         </div>
       )}
 
@@ -297,15 +762,23 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 8,
-                minHeight: 34,
-                padding: '0 12px',
-                background: 'color-mix(in srgb, var(--c-canvas) 84%, var(--c-surface))',
-                border: '1px solid var(--c-border)',
-                borderRadius: 999,
-                color: 'var(--c-fg)',
+                gap: 7,
+                minHeight: 28,
+                padding: '0 8px',
+                background: 'transparent',
+                border: 'none',
+                borderRadius: 8,
+                color: 'var(--c-fg-muted)',
                 cursor: 'pointer',
-                boxShadow: '0 1px 0 color-mix(in srgb, var(--c-canvas) 50%, transparent)',
+                transition: 'background .14s ease, color .14s ease',
+              }}
+              onMouseEnter={(event) => {
+                event.currentTarget.style.background = 'var(--c-elevated)';
+                event.currentTarget.style.color = 'var(--c-fg)';
+              }}
+              onMouseLeave={(event) => {
+                event.currentTarget.style.background = 'transparent';
+                event.currentTarget.style.color = 'var(--c-fg-muted)';
               }}
             >
               <span
@@ -313,27 +786,31 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: 18,
-                  height: 18,
-                  borderRadius: 999,
-                  background: 'var(--c-elevated)',
-                  color: 'var(--c-fg-muted)',
+                  width: 16,
+                  height: 16,
+                  color: 'currentColor',
                   flexShrink: 0,
                 }}
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M7 7h10" />
-                  <path d="M7 12h6" />
-                  <path d="M17 17H7" />
-                </svg>
+                {articleMode === 'visual' ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                ) : (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m18 16 4-4-4-4" />
+                    <path d="m6 8-4 4 4 4" />
+                    <path d="m14.5 4-5 16" />
+                  </svg>
+                )}
               </span>
-              <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.01em' }}>
+              <span style={{ fontSize: 12, fontWeight: 500, letterSpacing: '0.01em' }}>
                 {MODE_META[articleMode].label}
               </span>
               <span style={{ color: 'var(--c-fg-subtle)', display: 'inline-flex', alignItems: 'center' }}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5 12h14" />
-                  <path d="m13 6 6 6-6 6" />
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 18 6-6-6-6" />
                 </svg>
               </span>
             </button>

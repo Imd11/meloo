@@ -5,6 +5,7 @@ import { chatDB, type ChatSession, type ChatMessage, type TodoItem, type ToolSte
 import { agentDB } from '../lib/agentDB';
 import type { AgentApprovalDraft, AgentApprovalRequest, AgentTask, AgentTaskStatus, AgentTaskStep } from '../lib/agentRuntime';
 import { runMascotAgentGraph } from '../lib/mascotGraph';
+import { appendTaskSnapshots, buildTaskSnapshotEvents } from '../lib/taskSnapshots';
 import { allPlatformConfigs } from '@/platforms/configs';
 import type { ContentType } from '@/shared/types';
 import { ApprovalCard } from './agentic/ApprovalCard';
@@ -34,6 +35,79 @@ const MODEL_API_HEADERS = {
 const TAVILY_API_URL = 'https://api.tavily.com/search';
 const TAVILY_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TAVILY_API_KEY || '';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const readDeepSeekStream = async (
+  response: Response,
+  onDelta?: (delta: { content?: string; reasoning?: string }) => void,
+) => {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('No stream reader available');
+  }
+
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let content = '';
+  let reasoning = '';
+
+  const handlePayload = (payload: string) => {
+    const trimmed = payload.trim();
+    if (!trimmed || trimmed === '[DONE]') return;
+    const data = JSON.parse(trimmed);
+    const delta = data.choices?.[0]?.delta;
+    if (!delta) return;
+
+    const contentDelta = typeof delta.content === 'string' ? delta.content : '';
+    const reasoningDelta = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '';
+
+    if (reasoningDelta) {
+      reasoning += reasoningDelta;
+    }
+    if (contentDelta) {
+      content += contentDelta;
+    }
+    if (contentDelta || reasoningDelta) {
+      onDelta?.({
+        content: contentDelta || undefined,
+        reasoning: reasoningDelta || undefined,
+      });
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+
+    let boundaryIndex = buffer.indexOf('\n\n');
+    while (boundaryIndex !== -1) {
+      const rawEvent = buffer.slice(0, boundaryIndex);
+      buffer = buffer.slice(boundaryIndex + 2);
+      const payload = rawEvent
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => line.slice(6))
+        .join('\n');
+      if (payload) {
+        handlePayload(payload);
+      }
+      boundaryIndex = buffer.indexOf('\n\n');
+    }
+
+    if (done) {
+      const payload = buffer
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => line.slice(6))
+        .join('\n');
+      if (payload) {
+        handlePayload(payload);
+      }
+      break;
+    }
+  }
+
+  return { content, reasoning };
+};
 
 type LocalToolName =
   | 'write_todo'
@@ -77,11 +151,8 @@ interface LocalToolResult {
   todos?: TodoItem[];
 }
 
-const messageHasTaskStructure = (message: ChatMessage) => (
-  (message.todos?.length ?? 0) > 0 ||
-  (message.toolSteps?.length ?? 0) > 0 ||
-  (message.taskSnapshots?.length ?? 0) > 0
-);
+const messageHasTaskStructure = (message: ChatMessage) =>
+  message.taskSnapshots?.some((snapshot) => snapshot.kind === 'write_todos') ?? false;
 
 const ALLOWED_TOOL_NAMES = new Set<LocalToolName>([
   'write_todo',
@@ -201,7 +272,11 @@ const shouldForceToolIntent = (userText: string) => {
 const buildTransformInstruction = (args: Record<string, any>) => {
   const explicitInstruction = typeof args.instruction === 'string' ? args.instruction.trim() : '';
   if (explicitInstruction) {
-    return explicitInstruction;
+    return explicitInstruction
+      .replace(/并生成(?:修改)?建议(?:稿|列表)?/g, '')
+      .replace(/生成(?:修改)?建议(?:稿|列表)?/g, '')
+      .replace(/给出(?:修改)?建议(?:稿|列表)?/g, '')
+      .trim();
   }
 
   const operation = typeof args.operation === 'string' ? args.operation.trim() : '';
@@ -222,6 +297,52 @@ const buildTransformInstruction = (args: Record<string, any>) => {
   }
 
   return '';
+};
+
+const shouldKeepRewriteInline = (userText: string) => {
+  const normalized = userText.trim();
+  if (!normalized) return false;
+
+  const asksRewrite =
+    /(改写|润色|优化|修改|重写|翻译|续写|总结)/.test(normalized) &&
+    /(正文|文章|内容|标题|编辑器|文稿|文本)/.test(normalized);
+  const explicitlyWantsNewFile = /(新建.*文件|创建.*文件|另存为|保存到新文件|存成新文件)/.test(normalized);
+
+  return asksRewrite && !explicitlyWantsNewFile;
+};
+
+const alignPlanWithInlineRewrite = (userText: string, plan: AgentPlan): AgentPlan => {
+  if (plan.mode !== 'plan_and_act' || !shouldKeepRewriteInline(userText)) {
+    return plan;
+  }
+
+  const steps = plan.steps
+    .filter((step) => step.toolName !== 'create_local_file')
+    .map((step) => {
+      if (step.toolName !== 'transform_editor_content') {
+        return step;
+      }
+
+      const nextInstruction = buildTransformInstruction(step.args)
+        || '直接将当前正文改写成更专业的中文，并返回完整改写结果。不要输出建议列表、说明或分析。';
+
+      return {
+        ...step,
+        title: step.title
+          .replace(/生成改写内容和建议/g, '生成改写结果')
+          .replace(/创建新文件存储改写建议/g, '生成改写结果')
+          .replace(/修改建议/g, '改写结果'),
+        args: {
+          ...step.args,
+          instruction: `${nextInstruction} 请直接返回完整改写后的标题和正文，用于逐句审阅；不要输出“修改建议：”列表。`,
+        },
+      };
+    });
+
+  return {
+    ...plan,
+    steps,
+  };
 };
 
 const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
@@ -312,32 +433,6 @@ const buildTodosFromTasksArg = (tasksArg: unknown): TodoItem[] => {
       return null;
     })
     .filter((todo): todo is TodoItem => todo !== null);
-};
-
-const isSameTaskSnapshot = (left: TaskSnapshot | undefined, right: TaskSnapshot) =>
-  !!left &&
-  left.text === right.text &&
-  left.reasoning === right.reasoning &&
-  JSON.stringify(left.todos ?? []) === JSON.stringify(right.todos ?? []) &&
-  JSON.stringify(left.toolSteps ?? []) === JSON.stringify(right.toolSteps ?? []) &&
-  JSON.stringify(left.approvalRequests ?? []) === JSON.stringify(right.approvalRequests ?? []);
-
-const appendTaskSnapshot = (
-  snapshots: TaskSnapshot[] | undefined,
-  patch: TaskSnapshot
-): TaskSnapshot[] => {
-  const nextSnapshot: TaskSnapshot = {
-    text: patch.text,
-    reasoning: patch.reasoning,
-    todos: patch.todos,
-    toolSteps: patch.toolSteps,
-    approvalRequests: patch.approvalRequests,
-  };
-  const existing = snapshots ?? [];
-  if (isSameTaskSnapshot(existing[existing.length - 1], nextSnapshot)) {
-    return existing;
-  }
-  return [...existing, nextSnapshot];
 };
 
 const summarizeApprovalDraft = (draft: AgentApprovalDraft) => {
@@ -541,8 +636,8 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
               : approval,
           );
 
-          const nextToolStatus = detail.status === 'accepted' ? 'complete' : 'error';
-          const nextTodoStatus = detail.status === 'accepted' ? 'completed' : 'failed';
+          const nextToolStatus: 'complete' | 'error' = detail.status === 'accepted' ? 'complete' : 'error';
+          const nextTodoStatus: 'completed' | 'failed' = detail.status === 'accepted' ? 'completed' : 'failed';
           return {
             ...message,
             approvalRequests: updatedApprovals,
@@ -552,17 +647,22 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
             todos: message.todos?.map((todo) =>
               todo.status === 'waiting_approval' ? { ...todo, status: nextTodoStatus } : todo,
             ),
-            taskSnapshots: appendTaskSnapshot(message.taskSnapshots, {
-              text: message.text,
-              reasoning: message.reasoning,
-              todos: message.todos?.map((todo) =>
-                todo.status === 'waiting_approval' ? { ...todo, status: nextTodoStatus } : todo,
-              ),
-              toolSteps: message.toolSteps?.map((step) =>
-                step.status === 'waiting_approval' ? { ...step, status: nextToolStatus } : step,
-              ),
-              approvalRequests: updatedApprovals,
-            }),
+            taskSnapshots: appendTaskSnapshots(
+              message.taskSnapshots,
+              buildTaskSnapshotEvents({
+                todos: message.todos?.map((todo) =>
+                  todo.status === 'waiting_approval' ? { ...todo, status: nextTodoStatus } : todo,
+                ),
+                toolSteps: message.toolSteps?.map((step) =>
+                  step.status === 'waiting_approval' ? { ...step, status: nextToolStatus } : step,
+                ),
+                approvalRequests: updatedApprovals,
+              }, {
+                todos: message.todos,
+                toolSteps: message.toolSteps,
+                approvalRequests: message.approvalRequests,
+              }),
+            ),
           };
         }),
       );
@@ -611,6 +711,14 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
       clearTimeout(pinReleaseTimeoutRef.current);
       pinReleaseTimeoutRef.current = null;
     }
+  };
+
+  const scrollMessagesToBottom = (behavior: ScrollBehavior = 'smooth') => {
+    if (!messagesContainerRef.current || isUserScrolling.current || pinUserMessageRef.current) return;
+    messagesContainerRef.current.scrollTo({
+      top: messagesContainerRef.current.scrollHeight,
+      behavior,
+    });
   };
 
   const schedulePinRelease = (delay = PINNED_SCROLL_DURATION_MS + 24) => {
@@ -761,10 +869,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     // This prevents conflicting with the user message "scroll to top" logic.
     const lastMessage = messages[messages.length - 1];
     if (isReplyStreaming && lastMessage && lastMessage.role === 'ai') {
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior: 'smooth'
-      });
+      scrollMessagesToBottom('smooth');
     }
   }, [messages, isReplyStreaming]);
 
@@ -891,6 +996,9 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
       updatedAt: now,
     };
     await agentDB.approvals.put(approval);
+    if (approval.kind === 'content_apply' && appContext?.onStageContentReview) {
+      appContext.onStageContentReview(approval, async () => {});
+    }
     return approval;
   };
 
@@ -958,19 +1066,88 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     approval: AgentApprovalRequest,
     nextStatus: 'accepted' | 'rejected'
   ) => {
+    if (
+      nextStatus === 'accepted' &&
+      approval.kind === 'content_apply' &&
+      approval.status === 'pending' &&
+      appContext?.onStageContentReview
+    ) {
+      appContext.onStageContentReview(approval, async (status) => {
+        if (status === 'accepted') {
+          if (approval.payload.title?.trim()) {
+            appContext?.onApplyTitle?.(approval.payload.title);
+          }
+          if (approval.payload.content?.trim()) {
+            appContext?.onApplyContent?.(approval.payload.content);
+          }
+        }
+
+        const stagedMessages = messages.map((message, idx) => {
+          if (idx !== messageIndex || !message.approvalRequests?.length) return message;
+          const resolvedToolStatus: 'complete' | 'error' = status === 'accepted' ? 'complete' : 'error';
+          const resolvedTodoStatus: 'completed' | 'failed' = status === 'accepted' ? 'completed' : 'failed';
+          const nextApprovals = message.approvalRequests.map((entry) =>
+            entry.id === approval.id ? { ...entry, status, updatedAt: Date.now() } : entry
+          );
+          const nextToolSteps = message.toolSteps?.map((step) =>
+            step.status === 'waiting_approval'
+              ? { ...step, status: resolvedToolStatus }
+              : step
+          );
+          const nextTodos = message.todos?.map((todo) =>
+            todo.status === 'waiting_approval'
+              ? { ...todo, status: resolvedTodoStatus }
+              : todo
+          );
+          return {
+            ...message,
+            approvalRequests: nextApprovals,
+            toolSteps: nextToolSteps,
+            todos: nextTodos,
+            taskSnapshots: appendTaskSnapshots(
+              message.taskSnapshots,
+              buildTaskSnapshotEvents(
+                {
+                  todos: nextTodos,
+                  toolSteps: nextToolSteps,
+                  approvalRequests: nextApprovals,
+                },
+                {
+                  todos: message.todos,
+                  toolSteps: message.toolSteps,
+                  approvalRequests: message.approvalRequests,
+                },
+              ),
+            ),
+          };
+        });
+
+        setMessages(stagedMessages);
+        await saveSession(currentSessionId, currentSessionTitle, stagedMessages);
+        await agentDB.approvals.put({ ...approval, status, updatedAt: Date.now() });
+        appContext?.onClearStagedContentReview?.(approval.id);
+        if (approval.taskId) {
+          await updateTaskStatus(approval.taskId, status === 'accepted' ? 'completed' : 'cancelled');
+        }
+      });
+      return;
+    }
+
     const nextMessages = messages.map((message, idx) => {
       if (idx !== messageIndex || !message.approvalRequests?.length) return message;
+      const resolvedToolStatus: 'complete' | 'error' = nextStatus === 'accepted' ? 'complete' : 'error';
+      const resolvedTodoStatus: 'completed' | 'failed' = nextStatus === 'accepted' ? 'completed' : 'failed';
       const nextApprovals = message.approvalRequests.map((entry) =>
         entry.id === approval.id ? { ...entry, status: nextStatus, updatedAt: Date.now() } : entry
       );
       const nextToolSteps = message.toolSteps?.map((step) =>
         step.status === 'waiting_approval'
-          ? { ...step, status: nextStatus === 'accepted' ? 'complete' : 'error' }
+          ? { ...step, status: resolvedToolStatus }
           : step
       );
       const nextTodos = message.todos?.map((todo) =>
         todo.status === 'waiting_approval'
-          ? { ...todo, status: nextStatus === 'accepted' ? 'completed' : 'failed' }
+          ? { ...todo, status: resolvedTodoStatus }
           : todo
       );
       return {
@@ -978,13 +1155,18 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
         approvalRequests: nextApprovals,
         toolSteps: nextToolSteps,
         todos: nextTodos,
-        taskSnapshots: appendTaskSnapshot(message.taskSnapshots, {
-          text: message.text,
-          reasoning: message.reasoning,
-          todos: nextTodos,
-          toolSteps: nextToolSteps,
-          approvalRequests: nextApprovals,
-        }),
+        taskSnapshots: appendTaskSnapshots(
+          message.taskSnapshots,
+          buildTaskSnapshotEvents({
+            todos: nextTodos,
+            toolSteps: nextToolSteps,
+            approvalRequests: nextApprovals,
+          }, {
+            todos: message.todos,
+            toolSteps: message.toolSteps,
+            approvalRequests: message.approvalRequests,
+          }),
+        ),
       };
     });
 
@@ -1215,7 +1397,8 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
 1. 保留正文的整体结构、段落层级和 Markdown 语法。
 2. 如果用户要求翻译，就把标题和正文完整翻译到目标语言。
 3. 如果用户要求润色、改写、续写、总结，就直接返回处理后的完整结果。
-4. 不要解释，不要输出 JSON 以外的内容。`
+4. 如果用户提到“建议”“修改建议”“建议稿”，也必须把建议直接体现在完整改写稿中，不要输出“修改建议：”列表、提纲或解释。
+5. 不要解释，不要输出 JSON 以外的内容。`
                 },
                 {
                   role: 'user',
@@ -1328,12 +1511,13 @@ ${sourceContent || '（无）'}`
     userText: string,
     executedSteps: Array<{ title: string; output: string; status: string }>
   ): Promise<AgentContinuation | null> => {
-    const snapshot = getAppSnapshot();
+  const snapshot = getAppSnapshot();
     const response = await fetch(MODEL_API_URL, {
       method: 'POST',
       headers: MODEL_API_HEADERS,
       body: JSON.stringify({
-        model: 'deepseek-chat',
+        model: 'deepseek-reasoner',
+        stream: true,
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -1392,9 +1576,8 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       throw new Error(`Continuation API error: ${response.status}`);
     }
 
-    const data = await response.json();
-    const content = data.choices[0]?.message?.content || '{}';
-    const raw = JSON.parse(content);
+    const { content } = await readDeepSeekStream(response);
+    const raw = JSON.parse(content || '{}');
     const nextStep =
       raw?.nextStep &&
       typeof raw.nextStep === 'object' &&
@@ -1452,27 +1635,30 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 2. 如果需要动本地文件、编辑当前标题/正文、读取当前编辑器状态、切换 tab、勾选平台、切换自动发布、触发同步，就返回 plan_and_act。
 3. steps 按执行顺序给出，尽量简洁，最多 5 步。
 4. toolName 必须严格使用上面的技术名。
-5. 返回的 steps 里不要包含 write_todo。任务规划本身是内部控制行为，不是用户可见执行步骤。
-6. 如果用户要求查看当前编辑器里的标题、正文、创作区文案，请优先使用 read_current_editor_state。
-7. 如果用户要求切换到“动态 / 文章 / 播客”tab，请使用 switch_content_tab。
-8. 如果用户要求联网搜索、网页检索、查询最新资料、web research，请优先使用 search_web。
-9. search_web 的 args 至少包含 query，可选 maxResults。
-10. 如果用户要求先规划任务再执行，直接返回真正的执行步骤，不要把“规划任务”本身作为一步返回。
-11. 如果用户明确指定了“某个本地文件”并要求翻译、润色、改写、续写、总结，优先直接使用 transform_editor_content，并把源文件名放进 sourceFileName；不要先 open_local_file 再变换，除非用户明确说“先打开看看”。
-12. open_local_file 会自动把该文件内容载入编辑器；如果用户说“恢复某文件内容”“把某文件放到创作区”，通常只需要 open_local_file，不要再补一个空的 apply_editor_content。
-13. apply_editor_content 只适用于你已经明确持有完整 title/content 文本的情况；不要用它来做翻译、润色、改写。
-14. 如果用户要求翻译、润色、改写、续写、总结当前编辑器内容或某个本地文件，请优先使用 transform_editor_content。若指定了 sourceFileName，就把源文件名写进 args.sourceFileName。
-15. transform_editor_content 的 args 优先使用 instruction 字段；不要只给 operation/targetLanguage，除非同时也给了 instruction。
-16. fileName 不能为空。open/rename/delete 必须引用当前文件列表里真实存在的文件。create_local_file 不能创建空名字文件。
-17. 如果用户要求“新建一个文件然后写入结果”，优先顺序应该是：先 create_local_file 创建并打开目标文件，再调用 transform_editor_content 并通过 sourceFileName 指向源文件，这样结果会写入新文件。
-18. 如果用户要求“新建一个文件然后写入结果”，且没有给出新文件名，优先用“原文件名-处理结果”这类可读名字，不要生成空文件名。
-19. 不要输出任何 JSON 以外的内容。`;
+5. 当 mode 为 plan_and_act 时，必须给出 thinkingSummary，先说明你的任务理解和规划依据。
+6. 返回的 steps 里不要包含 write_todo。任务规划本身是内部控制行为，不是用户可见执行步骤。
+7. 如果用户要求查看当前编辑器里的标题、正文、创作区文案，请优先使用 read_current_editor_state。
+8. 如果用户要求切换到“动态 / 文章 / 播客”tab，请使用 switch_content_tab。
+9. 如果用户要求联网搜索、网页检索、查询最新资料、web research，请优先使用 search_web。
+10. search_web 的 args 至少包含 query，可选 maxResults。
+11. 如果用户要求先规划任务再执行，直接返回真正的执行步骤，不要把“规划任务”本身作为一步返回。
+12. 如果用户明确指定了“某个本地文件”并要求翻译、润色、改写、续写、总结，优先直接使用 transform_editor_content，并把源文件名放进 sourceFileName；不要先 open_local_file 再变换，除非用户明确说“先打开看看”。
+13. open_local_file 会自动把该文件内容载入编辑器；如果用户说“恢复某文件内容”“把某文件放到创作区”，通常只需要 open_local_file，不要再补一个空的 apply_editor_content。
+14. apply_editor_content 只适用于你已经明确持有完整 title/content 文本的情况；不要用它来做翻译、润色、改写。
+15. 如果用户要求翻译、润色、改写、续写、总结当前编辑器内容或某个本地文件，请优先使用 transform_editor_content。若指定了 sourceFileName，就把源文件名写进 args.sourceFileName。
+16. transform_editor_content 的 args 优先使用 instruction 字段；不要只给 operation/targetLanguage，除非同时也给了 instruction。
+17. fileName 不能为空。open/rename/delete 必须引用当前文件列表里真实存在的文件。create_local_file 不能创建空名字文件。
+18. 如果用户要求“新建一个文件然后写入结果”，优先顺序应该是：先 create_local_file 创建并打开目标文件，再调用 transform_editor_content 并通过 sourceFileName 指向源文件，这样结果会写入新文件。
+19. 如果用户要求“新建一个文件然后写入结果”，且没有给出新文件名，优先用“原文件名-处理结果”这类可读名字，不要生成空文件名。
+20. 如果用户要求改写、润色、优化正文，即使提到“建议”或“修改建议”，也不要创建建议文件，不要产出建议清单，而是直接生成完整改写结果，用于在当前正文中逐句审阅。
+21. 不要输出任何 JSON 以外的内容。`;
 
     const response = await fetch(MODEL_API_URL, {
       method: 'POST',
       headers: MODEL_API_HEADERS,
       body: JSON.stringify({
-        model: 'deepseek-chat',
+        model: 'deepseek-reasoner',
+        stream: true,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: plannerPrompt },
@@ -1499,9 +1685,23 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       throw new Error(`Planner API error: ${response.status}`);
     }
 
-    const data = await response.json();
-    const content = data.choices[0]?.message?.content || '{}';
-    return normalizeAgentPlan(JSON.parse(content));
+    let streamedReasoning = '';
+    const { content, reasoning } = await readDeepSeekStream(response, (delta) => {
+      if (!delta.reasoning) return;
+      streamedReasoning += delta.reasoning;
+      updateLastAssistantMessage((message) => ({
+        ...message,
+        reasoning: streamedReasoning,
+      }));
+    });
+    const plan = normalizeAgentPlan(JSON.parse(content || '{}'));
+    if (!plan) return null;
+
+    if (plan.mode === 'plan_and_act' && !plan.thinkingSummary && reasoning.trim()) {
+      plan.thinkingSummary = reasoning.trim();
+    }
+
+    return alignPlanWithInlineRewrite(userText, plan);
   };
 
   const handleSendMessage = async (e?: React.FormEvent, overrideText?: string) => {
@@ -1620,21 +1820,17 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
               persistTask,
               createApprovalRequest,
               onUpdate: async (update) => {
+                const previousSnapshot = latestTaskSnapshot;
                 latestTaskSnapshot = {
                   ...latestTaskSnapshot,
                   ...update,
                 };
-                taskSnapshots.push({
-                  text: latestTaskSnapshot.text,
-                  reasoning: latestTaskSnapshot.reasoning,
-                  todos: latestTaskSnapshot.todos,
-                  toolSteps: latestTaskSnapshot.toolSteps,
-                  approvalRequests: latestTaskSnapshot.approvalRequests,
-                });
+                const nextSnapshotEvents = buildTaskSnapshotEvents(latestTaskSnapshot, previousSnapshot);
+                taskSnapshots.push(...nextSnapshotEvents);
                 updateLastAssistantMessage((message) => ({
                   ...message,
                   ...update,
-                  taskSnapshots: [...(message.taskSnapshots ?? []), taskSnapshots[taskSnapshots.length - 1]],
+                  taskSnapshots: appendTaskSnapshots(message.taskSnapshots, nextSnapshotEvents),
                 }));
               },
             }
@@ -1949,6 +2145,11 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       const toolCallApprovals: AgentApprovalRequest[] = [];
       let toolCallTodos: TodoItem[] | undefined;
       let toolCallSteps: ToolStepRecord[] | undefined;
+      let latestToolOutput = '';
+      const updateFallbackToolStep = (updater: (step: ToolStepRecord) => ToolStepRecord) => {
+        if (!toolCallSteps?.length) return;
+        toolCallSteps = [updater(toolCallSteps[0])];
+      };
 
       // Execute tool call if any
       if (toolCallName && toolCallArgs) {
@@ -1977,23 +2178,25 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                 updated[updated.length - 1] = {
                   ...last,
                   toolSteps: toolCallSteps,
-                  taskSnapshots: appendTaskSnapshot(last.taskSnapshots, {
-                    text: last.text,
-                    reasoning: last.reasoning,
-                    todos: last.todos,
-                    toolSteps: toolCallSteps,
-                    approvalRequests: last.approvalRequests,
-                  }),
+                  taskSnapshots: appendTaskSnapshots(
+                    last.taskSnapshots,
+                    buildTaskSnapshotEvents({
+                      toolSteps: toolCallSteps,
+                    }, {
+                      toolSteps: last.toolSteps,
+                    }),
+                  ),
                 };
               }
               return updated;
             });
-            toolCallSnapshots.push({
-              text: aiText || '正在执行操作...',
-              reasoning: aiReasoning,
-              todos: toolCallTodos,
-              toolSteps: toolCallSteps,
-            });
+            toolCallSnapshots.push(
+              ...buildTaskSnapshotEvents({
+                toolSteps: toolCallSteps,
+              }, {
+                text: aiText,
+              }),
+            );
           }
           
           if (
@@ -2004,6 +2207,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
             const result = await executeLocalTool(toolCallName as LocalToolName, args);
             actionResultMsg = result.output;
             if (result.todos?.length) {
+              const previousTodos = toolCallTodos;
               toolCallTodos = result.todos;
               setMessages(prev => {
                 const updated = [...prev];
@@ -2013,31 +2217,33 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                   updated[updated.length - 1] = {
                     ...last,
                     todos: nextTodos,
-                    taskSnapshots: appendTaskSnapshot(last.taskSnapshots, {
-                      text: last.text,
-                      reasoning: last.reasoning,
-                      todos: nextTodos,
-                      toolSteps: last.toolSteps,
-                      approvalRequests: last.approvalRequests,
-                    }),
+                    taskSnapshots: appendTaskSnapshots(
+                      last.taskSnapshots,
+                      buildTaskSnapshotEvents({
+                        todos: nextTodos,
+                      }, {
+                        todos: last.todos,
+                      }),
+                    ),
                   };
                 }
                 return updated;
               });
-              toolCallSnapshots.push({
-                text: aiText || actionResultMsg,
-                reasoning: aiReasoning,
-                todos: result.todos,
-              });
+              toolCallSnapshots.push(
+                ...buildTaskSnapshotEvents({
+                  todos: result.todos,
+                }, {
+                  todos: previousTodos,
+                  text: aiText,
+                }),
+              );
             }
-            if (toolCallSteps?.length) {
-              toolCallSteps[0] = {
-                ...toolCallSteps[0],
-                parentTodoId: result.todos?.[0]?.id,
-                output: result.output,
-                status: result.status,
-              };
-            }
+            updateFallbackToolStep((step) => ({
+              ...step,
+              parentTodoId: result.todos?.[0]?.id,
+              output: result.output,
+              status: result.status,
+            }));
           } else if (toolCallName === 'open_local_file' && appContext?.onOpenFile) {
             const resolved = resolveFileEntry(snapshot.files, String(args.fileName || ''));
             if (!resolved.entry) {
@@ -2084,6 +2290,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
             const result = await executeLocalTool(toolCallName as LocalToolName, args);
             actionResultMsg = result.output;
             if (result.approvalDraft) {
+              const previousApprovals = [...toolCallApprovals];
               const approval = await createApprovalRequest(result.approvalDraft, currentSessionId);
               toolCallApprovals.push(approval);
               setMessages(prev => {
@@ -2094,24 +2301,27 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                   updated[updated.length - 1] = {
                     ...last,
                     approvalRequests: nextApprovals,
-                    taskSnapshots: appendTaskSnapshot(last.taskSnapshots, {
-                      text: last.text,
-                      reasoning: last.reasoning,
-                      todos: last.todos,
-                      toolSteps: last.toolSteps,
-                      approvalRequests: nextApprovals,
-                    }),
+                    taskSnapshots: appendTaskSnapshots(
+                      last.taskSnapshots,
+                      buildTaskSnapshotEvents({
+                        approvalRequests: nextApprovals,
+                      }, {
+                        approvalRequests: last.approvalRequests,
+                      }),
+                    ),
                   };
                   void saveSession(currentSessionId, currentSessionTitle, updated);
                 }
                 return updated;
               });
-              toolCallSnapshots.push({
-                text: aiText || actionResultMsg,
-                reasoning: aiReasoning,
-                todos: toolCallTodos,
-                approvalRequests: [approval],
-              });
+              toolCallSnapshots.push(
+                ...buildTaskSnapshotEvents({
+                  approvalRequests: [approval],
+                }, {
+                  approvalRequests: previousApprovals,
+                  text: aiText,
+                }),
+              );
             }
           } else if (toolCallName === 'select_publish_platforms' && appContext?.onSelectPlatforms) {
             const currentSelected = getAppSnapshot().selectedPlatforms || [];
@@ -2135,14 +2345,12 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
           }
 
           if (actionResultMsg) {
-             if (toolCallSteps?.length) {
-               toolCallSteps[0] = {
-                 ...toolCallSteps[0],
-                 output: actionResultMsg,
-                 status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
-               };
-             }
-             aiText = actionResultMsg + '\n\n' + aiText;
+             latestToolOutput = actionResultMsg;
+             updateFallbackToolStep((step) => ({
+               ...step,
+               output: actionResultMsg,
+               status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
+             }));
              setMessages(prev => {
                const updated = [...prev];
                const last = updated[updated.length - 1];
@@ -2151,24 +2359,31 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                  text: aiText,
                  toolSteps: toolCallSteps || last?.toolSteps,
                  taskSnapshots: last?.role === 'ai'
-                   ? appendTaskSnapshot(last.taskSnapshots, {
-                       text: aiText,
-                       reasoning: aiReasoning,
-                       todos: last.todos,
-                       toolSteps: toolCallSteps || last.toolSteps,
-                       approvalRequests: last.approvalRequests,
-                     })
+                   ? appendTaskSnapshots(
+                       last.taskSnapshots,
+                       buildTaskSnapshotEvents({
+                         toolSteps: toolCallSteps || last.toolSteps,
+                         text: aiText,
+                       }, {
+                         toolSteps: last.toolSteps,
+                         text: last.text,
+                       }),
+                     )
                    : last?.taskSnapshots,
                };
                return updated;
              });
-             toolCallSnapshots.push({
-               text: aiText,
-               reasoning: aiReasoning,
-               todos: toolCallTodos,
-               toolSteps: toolCallSteps,
-                approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
-             });
+             toolCallSnapshots.push(
+               ...buildTaskSnapshotEvents({
+                 toolSteps: toolCallSteps,
+                 approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
+                  text: aiText,
+               }, {
+                 toolSteps: toolCallSteps?.map((step) => ({ ...step, output: undefined, status: 'running' as const })),
+                 approvalRequests: toolCallApprovals.length > 0 ? [] : undefined,
+                 text: aiText,
+               }),
+             );
           }
         } catch(e) {
           console.error("Tool execution failed", e);
@@ -2182,7 +2397,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       let newTitle = currentSessionTitle;
       const isFirstRound = newMessages.filter(m => m.role === 'user').length === 1;
       if (isFirstRound) {
-        const generatedTitle = await generateTitle(userText, aiText);
+        const generatedTitle = await generateTitle(userText, aiText || latestToolOutput || '本地任务处理');
         if (generatedTitle) {
           newTitle = generatedTitle;
           setCurrentSessionTitle(newTitle);
@@ -2252,6 +2467,9 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
               }
               updated[assistantMessageIndex] = { ...targetMessage, suggestedQuestions: questions.slice(0, 3) };
               saveSession(currentSessionId, newTitle, updated);
+              requestAnimationFrame(() => {
+                scrollMessagesToBottom('smooth');
+              });
               return updated;
             });
           }
@@ -2456,22 +2674,18 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                     {msg.role === 'ai' && msg.reasoning && !messageHasTaskStructure(msg) && (
                       <ReasoningBlock
                         reasoning={msg.reasoning}
-                        label={msg.reasoningLabel}
-                        isStreaming={isReplyStreaming && idx === messages.length - 1 && !msg.resultSummary}
+                        isStreaming={isReplyStreaming && idx === messages.length - 1 && !msg.text}
                       />
                     )}
-                    {(msg.text || msg.intro || msg.resultSummary || msg.todos?.length || msg.toolSteps?.length || (msg.role === 'ai' && !msg.text && !msg.reasoning && !msg.intro && !msg.resultSummary)) && (
+                    {(msg.text || msg.todos?.length || msg.toolSteps?.length || (msg.role === 'ai' && !msg.text && !msg.reasoning)) && (
                       <div style={{ display: 'flex', width: '100%' }}>
                         <div style={{ flex: 1, minWidth: 0, padding: msg.role === 'user' ? '10px 14px' : '2px 0', borderRadius: '12px', fontSize: 13, lineHeight: 1.6, color: msg.role === 'user' ? '#fff' : 'var(--c-fg)', background: msg.role === 'user' ? '#18181B' : 'transparent', borderBottomRightRadius: msg.role === 'user' ? '4px' : '12px', borderBottomLeftRadius: msg.role === 'ai' ? '4px' : '12px' }}>
                           {msg.role === 'ai' ? (
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              {!msg.text && !msg.reasoning && !msg.intro && !msg.resultSummary && isReplyStreaming && idx === messages.length - 1 ? (
+                              {!msg.text && !msg.reasoning && isReplyStreaming && idx === messages.length - 1 ? (
                                 <TypingIndicator />
                               ) : (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                  {msg.intro && (
-                                    <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.intro)} />
-                                  )}
                                   {msg.approvalRequests && msg.approvalRequests.length > 0 && (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                       {msg.approvalRequests.map((approval) => (
@@ -2489,15 +2703,12 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                                     </div>
                                   )}
                                   {msg.text && <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.text)} />}
-                                  {msg.resultSummary && (
-                                    <div className="markdown-content" dangerouslySetInnerHTML={renderMarkdown(msg.resultSummary)} />
-                                  )}
-                                  {(msg.text || msg.resultSummary) && !(isReplyStreaming && idx === messages.length - 1 && !msg.resultSummary) && (
+                                  {msg.text && !(isReplyStreaming && idx === messages.length - 1 && !msg.text) && (
                                     <div style={{ display: 'flex', gap: '4px', marginTop: '8px', opacity: 0.7 }}>
-                                      <button onClick={() => handleCopy(msg.resultSummary || msg.text, idx)} title="复制" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: copiedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
+                                      <button onClick={() => handleCopy(msg.text, idx)} title="复制" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: copiedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
                                         {copiedId === idx ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>}
                                       </button>
-                                      <button onClick={() => handleApply(msg.resultSummary || msg.text, idx)} title="应用到编辑器" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: appliedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
+                                      <button onClick={() => handleApply(msg.text, idx)} title="应用到编辑器" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', background: 'transparent', border: 'none', cursor: 'pointer', color: appliedId === idx ? 'var(--c-success)' : 'var(--c-fg-muted)', borderRadius: '4px' }}>
                                         {appliedId === idx ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>}
                                       </button>
                                     </div>
@@ -2542,8 +2753,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                     }
                   }
                 }}
-                placeholder={isLoading ? "思考中..." : "询问艺术或者寻找灵感..."}
-                disabled={isLoading}
+                placeholder={isLoading ? "正在回复，可继续输入，暂不可发送..." : "询问艺术或者寻找灵感..."}
                 style={{
                   width: '100%',
                   minHeight: '30px',

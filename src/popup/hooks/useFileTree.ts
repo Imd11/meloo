@@ -4,9 +4,13 @@ import {
   loadDirectoryHandle,
   clearDirectoryHandle,
 } from '../lib/fileTreeDb';
+import { importDocumentFile } from '../lib/documentImport';
 
 export interface FileEntry {
   name: string;
+  baseName: string;
+  parentPath: string;
+  fileType: 'md' | 'docx' | 'pdf';
   handle: FileSystemFileHandle;
   lastModified: number;
   frontmatter?: string;
@@ -19,30 +23,78 @@ export type FileSyncState = 'idle' | 'saving' | 'saved' | 'error';
 const POLL_INTERVAL_MS = 2000;
 const DEBOUNCE_WRITE_MS = 1500;
 
-async function readMdFiles(dir: FileSystemDirectoryHandle): Promise<FileEntry[]> {
-  const entries: FileEntry[] = [];
+const getBaseName = (path: string): string => path.split('/').filter(Boolean).pop() ?? path;
+const getSupportedFileType = (name: string): FileEntry['fileType'] | null => {
+  const lowerName = name.toLowerCase();
+  if (lowerName.endsWith('.md')) return 'md';
+  if (lowerName.endsWith('.docx')) return 'docx';
+  if (lowerName.endsWith('.pdf')) return 'pdf';
+  return null;
+};
+const ensureFileExtension = (name: string, fileType: FileEntry['fileType']): string => {
+  const lowerName = name.toLowerCase();
+  if (fileType === 'md') {
+    return lowerName.endsWith('.md') ? name : `${name}.md`;
+  }
+  if (fileType === 'docx') {
+    return lowerName.endsWith('.docx') ? name : `${name}.docx`;
+  }
+  return lowerName.endsWith('.pdf') ? name : `${name}.pdf`;
+};
+
+const getParentPath = (path: string): string => {
+  const parts = path.split('/').filter(Boolean);
+  parts.pop();
+  return parts.join('/');
+};
+
+interface DirectorySnapshot {
+  files: FileEntry[];
+  folders: string[];
+}
+
+async function readDirectorySnapshot(
+  dir: FileSystemDirectoryHandle,
+  parentPath = ''
+): Promise<DirectorySnapshot> {
+  const files: FileEntry[] = [];
+  const folders: string[] = [];
   const promises: Promise<void>[] = [];
 
   for await (const [name, handle] of dir.entries()) {
-    if (handle.kind === 'file' && name.endsWith('.md')) {
+    const currentPath = parentPath ? `${parentPath}/${name}` : name;
+    const fileType = handle.kind === 'file' ? getSupportedFileType(name) : null;
+    if (handle.kind === 'file' && fileType) {
       const fileHandle = handle as FileSystemFileHandle;
       promises.push(
         fileHandle.getFile().then(async (f) => {
-          const rawContent = await f.text();
-          entries.push({
-            name,
+          const rawContent = fileType === 'md' ? await f.text() : '';
+          files.push({
+            name: currentPath,
+            baseName: name,
+            parentPath,
+            fileType,
             handle: fileHandle,
             lastModified: f.lastModified,
-            parsedTitle: parseFrontmatterTitle(rawContent) ?? undefined,
+            parsedTitle: fileType === 'md' ? parseFrontmatterTitle(rawContent) ?? undefined : undefined,
           });
+        })
+      );
+    } else if (handle.kind === 'directory') {
+      folders.push(currentPath);
+      promises.push(
+        readDirectorySnapshot(handle as FileSystemDirectoryHandle, currentPath).then((nested) => {
+          files.push(...nested.files);
+          folders.push(...nested.folders);
         })
       );
     }
   }
 
   await Promise.all(promises);
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  return entries;
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  folders.sort((a, b) => a.localeCompare(b));
+  return { files, folders };
 }
 
 function parseFrontmatterTitle(content: string): string | null {
@@ -61,7 +113,7 @@ interface ParsedDocument {
 
 function parseDocument(rawContent: string, fallbackFileName: string): ParsedDocument {
   const normalized = rawContent.replace(/\r\n?/g, '\n');
-  const fallbackTitle = fallbackFileName.replace(/\.md$/, '');
+  const fallbackTitle = getBaseName(fallbackFileName).replace(/\.md$/, '');
   const match = normalized.match(/^---\n([\s\S]*?)\n---\n?/);
 
   if (!match) {
@@ -89,7 +141,7 @@ function serializeDocument(
   existingFrontmatter?: string
 ): string {
   const normalizedBody = body.replace(/\r\n?/g, '\n');
-  const fallbackTitle = fileName.replace(/\.md$/, '');
+  const fallbackTitle = getBaseName(fileName).replace(/\.md$/, '');
   const normalizedTitle = title.trim();
   const shouldWriteFrontmatter = Boolean(existingFrontmatter) || (normalizedTitle.length > 0 && normalizedTitle !== fallbackTitle);
 
@@ -115,10 +167,25 @@ interface UseFileTreeOptions {
   onExternalChange?: (content: string, title: string) => void;
 }
 
+async function getDirectoryHandleByPath(
+  root: FileSystemDirectoryHandle,
+  path: string,
+  options?: { create?: boolean }
+): Promise<FileSystemDirectoryHandle> {
+  let current = root;
+  const parts = path.split('/').filter(Boolean);
+  for (const part of parts) {
+    current = await current.getDirectoryHandle(part, options);
+  }
+  return current;
+}
+
 export function useFileTree(opts?: UseFileTreeOptions) {
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [files, setFiles] = useState<FileEntry[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
   const [activeFile, setActiveFile] = useState<FileEntry | null>(null);
+  const [currentFile, setCurrentFile] = useState<FileEntry | null>(null);
   const [permState, setPermState] = useState<PermissionState>('unknown');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,9 +195,11 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   const writeTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const pollTimerRef = useRef<ReturnType<typeof setInterval>>();
   const activeFileRef = useRef<FileEntry | null>(null);
+  const currentFileRef = useRef<FileEntry | null>(null);
   const dirHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
 
   activeFileRef.current = activeFile;
+  currentFileRef.current = currentFile;
   dirHandleRef.current = dirHandle;
 
   const onExternalChangeRef = useRef(opts?.onExternalChange);
@@ -180,11 +249,11 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
     pollTimerRef.current = setInterval(async () => {
       try {
-        const updated = await readMdFiles(dir);
+        const updated = await readDirectorySnapshot(dir);
         const active = activeFileRef.current;
 
         if (active) {
-          const updatedActive = updated.find((f) => f.name === active.name);
+          const updatedActive = updated.files.find((f) => f.name === active.name);
           if (updatedActive && updatedActive.lastModified !== active.lastModified) {
             // External change detected
             const file = await updatedActive.handle.getFile();
@@ -201,9 +270,15 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
         setFiles((prev) => {
           const hasChange =
-            prev.length !== updated.length ||
-            updated.some((u, i) => prev[i]?.name !== u.name || prev[i]?.lastModified !== u.lastModified);
-          return hasChange ? updated : prev;
+            prev.length !== updated.files.length ||
+            updated.files.some((u, i) => prev[i]?.name !== u.name || prev[i]?.lastModified !== u.lastModified);
+          return hasChange ? updated.files : prev;
+        });
+        setFolders((prev) => {
+          const hasChange =
+            prev.length !== updated.folders.length ||
+            updated.folders.some((folder, index) => prev[index] !== folder);
+          return hasChange ? updated.folders : prev;
         });
       } catch {
         // ignore poll errors
@@ -227,8 +302,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         if (perm === 'granted') {
           setDirHandle(handle);
           setPermState('granted');
-          const mdFiles = await readMdFiles(handle);
-          setFiles(mdFiles);
+          const snapshot = await readDirectorySnapshot(handle);
+          setFiles(snapshot.files);
+          setFolders(snapshot.folders);
           startPolling(handle);
         } else if (perm === 'prompt') {
           setDirHandle(handle);
@@ -258,8 +334,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       setDirHandle(handle);
       setPermState('granted');
       setError(null);
-      const mdFiles = await readMdFiles(handle);
-      setFiles(mdFiles);
+      const snapshot = await readDirectorySnapshot(handle);
+      setFiles(snapshot.files);
+      setFolders(snapshot.folders);
       startPolling(handle);
     } catch (e) {
       if (e instanceof Error && e.name !== 'AbortError') {
@@ -273,7 +350,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     await clearDirectoryHandle();
     setDirHandle(null);
     setFiles([]);
+    setFolders([]);
     setActiveFile(null);
+    setCurrentFile(null);
     setPermState('unknown');
     setFileSyncState('idle');
     pendingDocument.current = null;
@@ -286,8 +365,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       const perm = await handle.requestPermission({ mode: 'readwrite' });
       if (perm === 'granted') {
         setPermState('granted');
-        const mdFiles = await readMdFiles(handle);
-        setFiles(mdFiles);
+        const snapshot = await readDirectorySnapshot(handle);
+        setFiles(snapshot.files);
+        setFolders(snapshot.folders);
         startPolling(handle);
       } else {
         setPermState(perm as PermissionState);
@@ -305,22 +385,33 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
       try {
         const file = await entry.handle.getFile();
-        const rawContent = await file.text();
-        const parsed = parseDocument(rawContent, entry.name);
-        const nextEntry = {
+        if (entry.fileType === 'md') {
+          const rawContent = await file.text();
+          const parsed = parseDocument(rawContent, entry.name);
+          const nextEntry = {
+            ...entry,
+            lastModified: file.lastModified,
+            parsedTitle: parsed.title,
+            frontmatter: parsed.frontmatter,
+          };
+          setActiveFile(nextEntry);
+          setCurrentFile(nextEntry);
+          setFiles((prev) =>
+            prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
+          );
+          setFileSyncState('saved');
+          onExternalChangeRef.current?.(parsed.body, parsed.title);
+          return;
+        }
+
+        const imported = await importDocumentFile(file);
+        setActiveFile(null);
+        setCurrentFile({
           ...entry,
           lastModified: file.lastModified,
-          parsedTitle: parsed.title,
-          frontmatter: parsed.frontmatter,
-        };
-        setActiveFile({
-          ...nextEntry,
         });
-        setFiles((prev) =>
-          prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
-        );
-        setFileSyncState('saved');
-        onExternalChangeRef.current?.(parsed.body, parsed.title);
+        setFileSyncState('idle');
+        onExternalChangeRef.current?.(imported.content, imported.title);
       } catch (e) {
         setFileSyncState('error');
         setError(e instanceof Error ? e.message : '打开文件失败');
@@ -372,19 +463,57 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   }, []);
 
   const createFile = useCallback(
-    async (name: string) => {
+    async (name: string, parentPath = '') => {
       const dir = dirHandleRef.current;
       if (!dir) return null;
 
       const safeName = name.endsWith('.md') ? name : `${name}.md`;
       try {
-        const fileHandle = await dir.getFileHandle(safeName, { create: true });
+        const parentDir = parentPath
+          ? await getDirectoryHandleByPath(dir, parentPath, { create: true })
+          : dir;
+        const fileHandle = await parentDir.getFileHandle(safeName, { create: true });
         const file = await fileHandle.getFile();
-        const entry: FileEntry = { name: safeName, handle: fileHandle, lastModified: file.lastModified };
+        const entry: FileEntry = {
+          name: parentPath ? `${parentPath}/${safeName}` : safeName,
+          baseName: safeName,
+          parentPath,
+          fileType: 'md',
+          handle: fileHandle,
+          lastModified: file.lastModified,
+        };
         setFiles((prev) => [...prev, entry].sort((a, b) => a.name.localeCompare(b.name)));
         return entry;
       } catch (e) {
         setError(e instanceof Error ? e.message : '创建文件失败');
+        return null;
+      }
+    },
+    []
+  );
+
+  const createFolder = useCallback(
+    async (name: string, parentPath = '') => {
+      const dir = dirHandleRef.current;
+      if (!dir) return null;
+
+      const folderName = name.trim().replace(/^\/+|\/+$/g, '');
+      if (!folderName) return null;
+
+      try {
+        const parentDir = parentPath
+          ? await getDirectoryHandleByPath(dir, parentPath, { create: true })
+          : dir;
+        await parentDir.getDirectoryHandle(folderName, { create: true });
+        const folderPath = parentPath ? `${parentPath}/${folderName}` : folderName;
+        setFolders((prev) =>
+          prev.includes(folderPath)
+            ? prev
+            : [...prev, folderPath].sort((a, b) => a.localeCompare(b))
+        );
+        return folderPath;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '创建文件夹失败');
         return null;
       }
     },
@@ -396,10 +525,16 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       const dir = dirHandleRef.current;
       if (!dir) return;
       try {
-        await dir.removeEntry(entry.name);
+        const parentDir = entry.parentPath
+          ? await getDirectoryHandleByPath(dir, entry.parentPath)
+          : dir;
+        await parentDir.removeEntry(entry.baseName);
         setFiles((prev) => prev.filter((f) => f.name !== entry.name));
         if (activeFileRef.current?.name === entry.name) {
           setActiveFile(null);
+        }
+        if (currentFileRef.current?.name === entry.name) {
+          setCurrentFile(null);
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : '删除文件失败');
@@ -413,19 +548,30 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       const dir = dirHandleRef.current;
       if (!dir) return;
 
-      const safeName = newName.endsWith('.md') ? newName : `${newName}.md`;
+      const safeName = ensureFileExtension(newName, entry.fileType);
       try {
+        const parentDir = entry.parentPath
+          ? await getDirectoryHandleByPath(dir, entry.parentPath)
+          : dir;
         // Read → create new → write → delete old
         const oldFile = await entry.handle.getFile();
         const content = await oldFile.text();
-        const newHandle = await dir.getFileHandle(safeName, { create: true });
+        const newHandle = await parentDir.getFileHandle(safeName, { create: true });
         const writable = await newHandle.createWritable();
         await writable.write(content);
         await writable.close();
-        await dir.removeEntry(entry.name);
+        await parentDir.removeEntry(entry.baseName);
 
         const newFile = await newHandle.getFile();
-        const newEntry: FileEntry = { name: safeName, handle: newHandle, lastModified: newFile.lastModified };
+        const nextPath = entry.parentPath ? `${entry.parentPath}/${safeName}` : safeName;
+        const newEntry: FileEntry = {
+          name: nextPath,
+          baseName: safeName,
+          parentPath: entry.parentPath,
+          fileType: entry.fileType,
+          handle: newHandle,
+          lastModified: newFile.lastModified,
+        };
 
         setFiles((prev) =>
           prev
@@ -438,6 +584,10 @@ export function useFileTree(opts?: UseFileTreeOptions) {
           const parsedTitle = parseFrontmatterTitle(content) ?? undefined;
           setActiveFile({ ...newEntry, parsedTitle });
         }
+        if (currentFileRef.current?.name === entry.name) {
+          const parsedTitle = entry.fileType === 'md' ? parseFrontmatterTitle(content) ?? undefined : undefined;
+          setCurrentFile({ ...newEntry, parsedTitle });
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : '重命名失败');
       }
@@ -448,7 +598,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   return {
     dirHandle,
     files,
+    folders,
     activeFile,
+    currentFile,
     fileSyncState,
     permState,
     isLoading,
@@ -459,6 +611,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     openFile,
     notifyDocumentChange,
     createFile,
+    createFolder,
     deleteFile,
     renameFile,
   };

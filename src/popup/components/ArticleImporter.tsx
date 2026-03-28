@@ -50,7 +50,9 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
       onImport(article.title, markdown);
       setStatus('success');
       // Reset after short delay so user sees the ✓
-      setTimeout(() => setStatus('idle'), 2000);
+      setTimeout(() => {
+        setStatus('idle');
+      }, 2000);
     } catch (err) {
       setStatus('error');
       setErrorMsg(err instanceof Error ? err.message : '导入失败，请检查链接是否有效');
@@ -66,28 +68,35 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
   return (
     <div style={{
       background: 'var(--c-surface)',
-      border: `1px solid ${status === 'error' ? 'var(--c-danger)' : status === 'success' ? 'var(--c-success, #22c55e)' : 'var(--c-border)'}`,
+      border: `1px solid ${status === 'error' ? 'var(--c-danger)' : 'var(--c-border)'}`,
       borderRadius: 12,
-      padding: '14px 18px',
-      transition: 'border-color .2s',
+      padding: '10px 14px',
+      transition: 'border-color .2s, box-shadow .2s',
+      boxShadow: status === 'success'
+        ? '0 0 0 1px color-mix(in srgb, var(--c-fg) 8%, transparent)'
+        : 'none',
     }}>
-      {/* Header */}
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 7,
-        marginBottom: 10,
+        display: 'grid',
+        gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+        alignItems: 'center',
+        gap: 10,
       }}>
-        <LinkIcon />
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-fg)' }}>从链接导入文章</span>
-        <span style={{
-          fontSize: 11, color: 'var(--c-fg-subtle)',
-          padding: '1px 7px',
-          border: '1px solid var(--c-border)',
-          borderRadius: 20,
-        }}>自动提取正文</span>
-      </div>
-
-      {/* Input row */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+        <div style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 8,
+          minWidth: 0,
+        }}>
+          <div style={{ color: 'var(--c-fg-muted)', flexShrink: 0 }}>
+            <LinkIcon />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)', lineHeight: 1.05 }}>
+              导入文章
+            </div>
+          </div>
+        </div>
         <input
           type="url"
           value={url}
@@ -96,36 +105,48 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
             if (status === 'error') setStatus('idle');
           }}
           onKeyDown={handleKeyDown}
-          placeholder="粘贴文章链接，如 https://example.com/article..."
+          placeholder="粘贴文章链接"
           style={{
-            flex: 1,
-            padding: '9px 12px',
+            minWidth: 0,
+            width: '100%',
+            height: 40,
+            padding: '0 14px',
             background: 'var(--c-canvas)',
-            border: '1px solid var(--c-border-subtle)',
-            borderRadius: 8,
+            border: '1px solid var(--c-border)',
+            borderRadius: 10,
             color: 'var(--c-fg)',
-            fontSize: 13,
+            fontSize: 13.5,
             outline: 'none',
-            transition: 'border-color .15s',
+            transition: 'border-color .15s, box-shadow .15s, background .15s',
           }}
-          onFocus={(e) => { (e.target as HTMLInputElement).style.borderColor = 'var(--c-accent)'; }}
-          onBlur={(e) => { (e.target as HTMLInputElement).style.borderColor = 'var(--c-border-subtle)'; }}
+          onFocus={(e) => {
+            (e.target as HTMLInputElement).style.borderColor = 'var(--c-accent)';
+            (e.target as HTMLInputElement).style.boxShadow = '0 0 0 3px color-mix(in srgb, var(--c-elevated) 76%, transparent)';
+            (e.target as HTMLInputElement).style.background = 'var(--c-surface)';
+          }}
+          onBlur={(e) => {
+            (e.target as HTMLInputElement).style.borderColor = 'var(--c-border)';
+            (e.target as HTMLInputElement).style.boxShadow = 'none';
+            (e.target as HTMLInputElement).style.background = 'var(--c-canvas)';
+          }}
         />
-
         <button
           onClick={() => void handleImport()}
           disabled={!canImport}
           style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            padding: '9px 16px',
-            borderRadius: 8,
-            fontSize: 13, fontWeight: 500,
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            justifyContent: 'center',
+            height: 40,
+            padding: '0 16px',
+            borderRadius: 10,
+            fontSize: 12.5, fontWeight: 600,
             border: 'none',
             cursor: canImport ? 'pointer' : 'not-allowed',
             flexShrink: 0,
+            whiteSpace: 'nowrap',
             transition: 'opacity .15s, background .15s',
             ...(status === 'success'
-              ? { background: 'var(--c-success, #22c55e)', color: '#fff', opacity: 1 }
+              ? { background: 'var(--c-accent)', color: '#fff', opacity: 1 }
               : canImport
                 ? { background: 'var(--c-accent)', color: '#fff', opacity: 1 }
                 : { background: 'var(--c-elevated)', color: 'var(--c-fg-subtle)', opacity: 0.7 }
@@ -134,17 +155,17 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
         >
           {status === 'loading' && <SpinnerIcon />}
           {status === 'success' && <CheckIcon />}
-          {status === 'loading' ? '提取中...' : status === 'success' ? '导入成功' : '导入文章'}
+          {status === 'loading' ? '提取中...' : status === 'success' ? '导入成功' : '导入链接'}
         </button>
       </div>
 
-      {/* Error message */}
       {status === 'error' && errorMsg && (
         <div style={{
           marginTop: 8,
-          fontSize: 12,
+          paddingLeft: 38,
+          fontSize: 11.5,
           color: 'var(--c-danger)',
-          lineHeight: 1.5,
+          lineHeight: 1.4,
           whiteSpace: 'pre-line',
         }}>
           {errorMsg}

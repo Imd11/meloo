@@ -1,8 +1,11 @@
 import React, { useMemo } from 'react';
-import type { ChatMessage, TodoItem, ToolStepRecord, TaskSnapshot } from '../lib/chatDB';
+import type { ChatMessage, TodoItem, ToolStepRecord } from '../lib/chatDB';
 import type { AgentApprovalRequest } from '../lib/agentRuntime';
 import { ApprovalCard } from './agentic/ApprovalCard';
+import { TaskCard } from './agentic/TaskCard';
+import { ThinkingBlock } from './agentic/ThinkingBlock';
 import { ToolStep } from './agentic/ToolStep';
+import { LoaderIcon } from './agentic/icons';
 
 interface HierarchicalTaskViewProps {
   messages: ChatMessage[];
@@ -63,175 +66,45 @@ type TimelineEvent =
       indent: boolean;
     };
 
-const PINNED_USER_TOP_OFFSET = 12;
+const PINNED_USER_TOP_OFFSET = 8;
 const PINNED_REPLY_RESERVE_HEIGHT = 180;
 
-const isTodoControlText = (text: string) =>
-  /^已写入\s+\d+\s+个任务[:：]?/i.test(text.trim());
-
-const stripTodoControlBlock = (text: string) =>
-  text.replace(/^已写入\s+\d+\s+个任务[:：][\s\S]*?(?:\n{2,}|$)/i, '').trim();
+const getIncrementalChunk = (previous: string, next: string) => {
+  if (!previous) return next;
+  if (next.startsWith(previous)) {
+    return next.slice(previous.length);
+  }
+  return next;
+};
 
 const TypingIndicator: React.FC = () => (
-  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 0' }}>
-    <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--c-fg-muted)', animation: 'typingDot 1s infinite ease-in-out', animationDelay: '0s' }} />
-    <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--c-fg-muted)', animation: 'typingDot 1s infinite ease-in-out', animationDelay: '0.2s' }} />
-    <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--c-fg-muted)', animation: 'typingDot 1s infinite ease-in-out', animationDelay: '0.4s' }} />
+  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 12px', borderRadius: 999, background: 'rgba(228,228,231,0.7)', border: '1px solid rgba(228,228,231,0.8)' }}>
+    <span style={{ color: '#71717A', display: 'inline-flex', alignItems: 'center' }}>
+      <LoaderIcon size={14} />
+    </span>
+    <span style={{ color: '#71717A', fontSize: 13 }}>正在执行</span>
   </div>
 );
-
-const ThinkingBlock: React.FC<{ text: string }> = ({ text }) => (
-  <div
-    style={{
-      fontSize: 12.5,
-      lineHeight: 1.7,
-      color: 'var(--c-fg-muted)',
-      fontStyle: 'italic',
-      whiteSpace: 'pre-wrap',
-      borderLeft: '1px dashed var(--c-border)',
-      paddingLeft: 10,
-      margin: '2px 0',
-    }}
-  >
-    {text}
-  </div>
-);
-
-const STATUS_META: Record<TodoItem['status'], { color: string; titleColor: string; mode: 'ring' | 'done' | 'failed' | 'pending' | 'approval' }> = {
-  pending: {
-    color: 'color-mix(in srgb, var(--c-fg-muted) 60%, var(--c-fg-subtle))',
-    titleColor: 'var(--c-fg-muted)',
-    mode: 'pending',
-  },
-  in_progress: {
-    color: 'var(--c-link)',
-    titleColor: 'var(--c-fg)',
-    mode: 'ring',
-  },
-  waiting_approval: {
-    color: 'var(--c-link)',
-    titleColor: 'var(--c-fg)',
-    mode: 'approval',
-  },
-  completed: {
-    color: 'color-mix(in srgb, var(--c-fg-muted) 72%, var(--c-fg-subtle))',
-    titleColor: 'var(--c-fg-muted)',
-    mode: 'done',
-  },
-  failed: {
-    color: 'var(--c-danger)',
-    titleColor: 'var(--c-fg)',
-    mode: 'failed',
-  },
-};
-
-const TodoNodeRow: React.FC<{ title: string; status: TodoItem['status'] }> = ({ title, status }) => {
-  const meta = STATUS_META[status];
-
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '2px 0' }}>
-      <div style={{ width: 16, height: 16, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: meta.color }}>
-        {meta.mode === 'done' ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-            <circle cx="12" cy="12" r="8" />
-            <path d="M8 12.5l2.5 2.5L16 9.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : meta.mode === 'failed' ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-            <circle cx="12" cy="12" r="8" />
-            <path d="M9 9l6 6M15 9l-6 6" strokeLinecap="round" />
-          </svg>
-        ) : meta.mode === 'approval' ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="8" />
-            <path d="M12 8v4l3 2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : meta.mode === 'ring' ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" style={{ animation: 'cs-agent-spin 1s linear infinite' }}>
-            <path d="M12 3a9 9 0 1 0 9 9" strokeLinecap="round" />
-            <path d="M12 1.5v3" strokeLinecap="round" />
-          </svg>
-        ) : (
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="8" />
-          </svg>
-        )}
-      </div>
-      <span
-        style={{
-          fontSize: 13.5,
-          fontWeight: 600,
-          color: meta.titleColor,
-          textDecoration: status === 'completed' ? 'line-through' : 'none',
-          textDecorationColor: 'color-mix(in srgb, var(--c-border) 72%, transparent)',
-          letterSpacing: '-0.012em',
-        }}
-      >
-        {title}
-      </span>
-    </div>
-  );
-};
-
-const normalizeTodosForMessage = (message: ChatMessage): TodoItem[] => {
-  const todos = message.todos ?? [];
-  const toolSteps = message.toolSteps ?? [];
-  const todoIndex = new Map(todos.map((todo, index) => [todo.id, index]));
-  const lastToolStatusByTodo = new Map<string, ToolStepRecord['status']>();
-  let highestTouchedIndex = -1;
-
-  for (const step of toolSteps) {
-    if (step.toolName === 'write_todo') continue;
-    const parentId = step.parentTodoId || step.id;
-    lastToolStatusByTodo.set(parentId, step.status);
-    const todoPosition = todoIndex.get(parentId);
-    if (typeof todoPosition === 'number') {
-      highestTouchedIndex = Math.max(highestTouchedIndex, todoPosition);
-    }
-  }
-
-  todos.forEach((todo, index) => {
-    if (todo.status !== 'pending') {
-      highestTouchedIndex = Math.max(highestTouchedIndex, index);
-    }
-  });
-
-  return todos.map((todo, index) => {
-    const stepStatus = lastToolStatusByTodo.get(todo.id);
-    if (stepStatus === 'complete') {
-      return { ...todo, status: 'completed' as const };
-    }
-    if (stepStatus === 'running') {
-      return { ...todo, status: 'in_progress' as const };
-    }
-    if (stepStatus === 'waiting_approval') {
-      return { ...todo, status: 'waiting_approval' as const };
-    }
-    if (stepStatus === 'error') {
-      return { ...todo, status: 'failed' as const };
-    }
-    if ((todo.status === 'pending' || todo.status === 'in_progress') && index < highestTouchedIndex) {
-      return { ...todo, status: 'completed' as const };
-    }
-    return todo;
-  });
-};
 
 const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): TimelineEvent[] => {
   const events: TimelineEvent[] = [];
   const todoNodes = new Map<string, Extract<TimelineEvent, { type: 'todo_node' }>>();
+  const toolStepEvents = new Map<string, Extract<TimelineEvent, { type: 'tool_step' }>>();
+  const approvalEvents = new Map<string, Extract<TimelineEvent, { type: 'approval' }>>();
   const todoMeta = new Map<string, { title: string; status: TodoItem['status'] }>();
-  const seenToolSteps = new Set<string>();
-  const seenApprovals = new Set<string>();
+  const todosByScope = new Map<string, TodoItem[]>();
 
   let currentTodoKey: string | null = null;
   let inFinalAnswer = false;
   let hasAnyTodoSnapshot = false;
 
   const lastMessageIndex = messages.length - 1;
+  const lastAiMessage = messages[lastMessageIndex]?.role === 'ai' ? messages[lastMessageIndex] : null;
+  const lastAiHasTaskSnapshots = !!lastAiMessage?.taskSnapshots?.some((snapshot) => snapshot.kind === 'write_todos');
+  const lastAiHasVisibleResponse = !!(lastAiMessage?.text || '').trim() || !!(lastAiMessage?.reasoning || '').trim();
   const pinnedUserIndex =
     isStreaming &&
-    messages[lastMessageIndex]?.role === 'ai' &&
+    lastAiHasTaskSnapshots &&
     messages[lastMessageIndex - 1]?.role === 'user'
       ? lastMessageIndex - 1
       : -1;
@@ -241,6 +114,20 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
 
   const normalizeTodoKey = (scope: string, todo: Pick<TodoItem, 'id' | 'title'>) =>
     `${scope}:${(todo.id || todo.title).trim()}`;
+
+  const resolveTodoKeyById = (
+    scope: string,
+    todoId: string | undefined,
+    todos?: TodoItem[]
+  ) => {
+    if (!todoId) return null;
+    const directKey = `${scope}:${todoId.trim()}`;
+    if (todoMeta.has(directKey) || todoNodes.has(directKey)) {
+      return directKey;
+    }
+    const matchedTodo = (todos ?? todosByScope.get(scope) ?? []).find((todo) => todo.id === todoId);
+    return matchedTodo ? normalizeTodoKey(scope, matchedTodo) : directKey;
+  };
 
   const ensureTodoNode = (todoKey: string, title: string) => {
     const existing = todoNodes.get(todoKey);
@@ -258,12 +145,13 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
     return node;
   };
 
-  const applyTodoSnapshot = (message: ChatMessage) => {
-    const todos = normalizeTodosForMessage(message);
+  const applyTodoSnapshot = (message: ChatMessage, explicitTodos?: TodoItem[]) => {
+    const todos = explicitTodos ?? [];
     if (!todos.length) return;
 
     hasAnyTodoSnapshot = true;
     const scope = scopeForMessage(message);
+    todosByScope.set(scope, todos);
 
     for (const todo of todos) {
       const todoKey = normalizeTodoKey(scope, todo);
@@ -272,6 +160,11 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
       if (existing) {
         existing.title = todo.title;
         existing.status = todo.status;
+      }
+      if (todo.status === 'completed') {
+        const completedNode = ensureTodoNode(todoKey, todo.title);
+        completedNode.title = todo.title;
+        completedNode.status = 'completed';
       }
     }
 
@@ -304,35 +197,44 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
       continue;
     }
 
-    const frames: Array<Pick<ChatMessage, 'text' | 'reasoning' | 'todos' | 'toolSteps' | 'approvalRequests'>> =
-      message.taskSnapshots?.length
-        ? message.taskSnapshots
-        : [
-            {
-              text: message.text,
-              reasoning: message.reasoning,
-              todos: message.todos,
-              toolSteps: message.toolSteps,
-              approvalRequests: message.approvalRequests,
-            } satisfies TaskSnapshot,
-          ];
+    const frames = message.taskSnapshots ?? [];
 
     let lastFrameText = '';
     let lastFrameReasoning = '';
 
+    if (!frames.length) {
+      if (message.reasoning?.trim()) {
+        events.push({
+          id: `thinking:${messageIndex}:fallback`,
+          type: 'thinking',
+          text: message.reasoning,
+          indent: !inFinalAnswer && currentTodoKey !== null,
+        });
+      }
+
+      if (message.text.trim()) {
+        events.push({
+          id: `text:${scopeForMessage(message)}:${messageIndex}:fallback`,
+          type: 'markdown_text',
+          messageIndex,
+          text: message.text,
+          indent: !inFinalAnswer && currentTodoKey !== null,
+        });
+      }
+      continue;
+    }
+
     frames.forEach((frame, frameIndex) => {
-      const frameMessage: ChatMessage = {
-        ...message,
-        text: frame.text ?? '',
-        reasoning: frame.reasoning,
-        todos: frame.todos,
-        toolSteps: frame.toolSteps,
-        approvalRequests: frame.approvalRequests,
-      };
+      if (frame.kind === 'write_todos') {
+        applyTodoSnapshot(message, frame.todos);
+        return;
+      }
 
-      applyTodoSnapshot(frameMessage);
-
-      if (frameMessage.reasoning?.trim() && frameMessage.reasoning !== lastFrameReasoning) {
+      if (frame.kind === 'thinking') {
+        const nextReasoning = frame.reasoning?.trim()
+          ? getIncrementalChunk(lastFrameReasoning, frame.reasoning)
+          : '';
+        if (!nextReasoning.trim()) return;
         if (!inFinalAnswer && currentTodoKey) {
           const meta = todoMeta.get(currentTodoKey);
           if (meta) {
@@ -344,77 +246,89 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
         events.push({
           id: `thinking:${messageIndex}:${frameIndex}`,
           type: 'thinking',
-          text: frameMessage.reasoning,
+          text: nextReasoning,
           indent: !inFinalAnswer && currentTodoKey !== null,
         });
-        lastFrameReasoning = frameMessage.reasoning;
+        lastFrameReasoning = frame.reasoning ?? lastFrameReasoning;
+        return;
       }
 
-      const messageHasTodos = (frameMessage.todos?.length ?? 0) > 0;
-      const controlTextHidden =
-        !!frameMessage.text &&
-        messageHasTodos &&
-        (frameMessage.toolSteps?.filter((step) => step.toolName !== 'write_todo').length ?? 0) === 0 &&
-        isTodoControlText(frameMessage.text);
-      const sanitizedText = messageHasTodos ? stripTodoControlBlock(frameMessage.text || '') : frameMessage.text;
-      const scope = scopeForMessage(frameMessage);
-
-      for (const step of frameMessage.toolSteps ?? []) {
-      if (step.toolName === 'write_todo') continue;
-
-      const stepKey = `${scope}:${step.id}`;
-      if (seenToolSteps.has(stepKey)) continue;
-      seenToolSteps.add(stepKey);
-
-      const parentTodo = frameMessage.todos?.find((todo) => todo.id === step.parentTodoId);
-      const parentKey = parentTodo ? normalizeTodoKey(scope, parentTodo) : currentTodoKey;
-      if (parentKey) {
-        const meta = todoMeta.get(parentKey);
-        const node = ensureTodoNode(parentKey, meta?.title || parentTodo?.title || step.summary);
-        if (meta) {
-          node.title = meta.title;
-          node.status = meta.status;
-        } else if (parentTodo) {
-          node.title = parentTodo.title;
-        } else {
-          node.title = step.summary;
+      if (frame.kind === 'tool_call' || frame.kind === 'tool_result') {
+        const step = frame.toolStep;
+        if (!step || step.toolName === 'write_todo') return;
+        const scope = scopeForMessage(message);
+        const stepKey = `${scope}:${step.id}`;
+        const parentKey = resolveTodoKeyById(scope, step.parentTodoId, todosByScope.get(scope)) || currentTodoKey;
+        if (parentKey) {
+          const meta = todoMeta.get(parentKey);
+          const node = ensureTodoNode(parentKey, meta?.title || step.summary);
+          if (meta) {
+            node.title = meta.title;
+            node.status = meta.status;
+          } else {
+            node.title = step.summary;
+          }
         }
-      }
 
-      events.push({
-        id: `tool:${stepKey}`,
-        type: 'tool_step',
-        messageIndex,
-        step,
-        indent: !!parentKey,
-      });
-      }
-
-      for (const approval of frameMessage.approvalRequests ?? []) {
-      const approvalKey = `${scope}:${approval.id}`;
-      if (seenApprovals.has(approvalKey)) continue;
-      seenApprovals.add(approvalKey);
-
-      if (currentTodoKey) {
-        const meta = todoMeta.get(currentTodoKey);
-        const node = ensureTodoNode(currentTodoKey, meta?.title || approval.title);
-        if (meta) {
-          node.title = meta.title;
-          node.status = meta.status;
+        const existingStepEvent = toolStepEvents.get(stepKey);
+        if (existingStepEvent) {
+          existingStepEvent.step = step;
+          existingStepEvent.indent = !!parentKey;
+          return;
         }
+
+        const nextEvent: Extract<TimelineEvent, { type: 'tool_step' }> = {
+          id: `tool:${stepKey}`,
+          type: 'tool_step',
+          messageIndex,
+          step,
+          indent: !!parentKey,
+        };
+        toolStepEvents.set(stepKey, nextEvent);
+        events.push(nextEvent);
+        return;
       }
 
-      const indent = currentTodoKey !== null;
-      events.push({
-        id: `approval:${approvalKey}`,
-        type: 'approval',
-        messageIndex,
-        approval,
-        indent,
-      });
+      if (frame.kind === 'approval') {
+        const approval = frame.approvalRequest;
+        if (!approval) return;
+        const scope = scopeForMessage(message);
+        const approvalKey = `${scope}:${approval.id}`;
+
+        if (currentTodoKey) {
+          const meta = todoMeta.get(currentTodoKey);
+          const node = ensureTodoNode(currentTodoKey, meta?.title || approval.title);
+          if (meta) {
+            node.title = meta.title;
+            node.status = meta.status;
+          }
+        }
+
+        const indent = currentTodoKey !== null;
+        const existingApprovalEvent = approvalEvents.get(approvalKey);
+        if (existingApprovalEvent) {
+          existingApprovalEvent.approval = approval;
+          existingApprovalEvent.indent = indent;
+          return;
+        }
+
+        const nextEvent: Extract<TimelineEvent, { type: 'approval' }> = {
+          id: `approval:${approvalKey}`,
+          type: 'approval',
+          messageIndex,
+          approval,
+          indent,
+        };
+        approvalEvents.set(approvalKey, nextEvent);
+        events.push(nextEvent);
+        return;
       }
 
-      if (sanitizedText && !controlTextHidden && sanitizedText !== lastFrameText) {
+      if (frame.kind === 'text') {
+        const nextText = frame.text
+          ? getIncrementalChunk(lastFrameText, frame.text)
+          : '';
+        if (!nextText.trim()) return;
         if (!inFinalAnswer && currentTodoKey) {
           const meta = todoMeta.get(currentTodoKey);
           if (meta) {
@@ -424,28 +338,27 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
           }
         }
         events.push({
-          id: `text:${scope}:${messageIndex}:${frameIndex}`,
+          id: `text:${scopeForMessage(message)}:${messageIndex}:${frameIndex}`,
           type: 'markdown_text',
           messageIndex,
-          text: sanitizedText,
+          text: nextText,
           indent: !inFinalAnswer && currentTodoKey !== null,
         });
-        lastFrameText = sanitizedText;
+        lastFrameText = frame.text ?? lastFrameText;
       }
     });
   }
 
-  const lastAiMessage = messages[lastMessageIndex];
   if (
     isStreaming &&
     lastAiMessage?.role === 'ai' &&
-    hasAnyTodoSnapshot &&
+    !lastAiHasVisibleResponse &&
     !(lastAiMessage.text || '').trim()
   ) {
     events.push({
       id: 'typing-indicator',
       type: 'typing',
-      indent: currentTodoKey !== null && !inFinalAnswer,
+      indent: hasAnyTodoSnapshot && currentTodoKey !== null && !inFinalAnswer,
     });
   }
 
@@ -464,6 +377,45 @@ export const HierarchicalTaskView: React.FC<HierarchicalTaskViewProps> = ({
   onApprovalAction,
 }) => {
   const events = useMemo(() => buildEventTimeline(messages, isStreaming), [messages, isStreaming]);
+  const renderableGroups = useMemo(() => {
+    const groups: Array<
+      | { id: string; type: 'task_group'; title: string; status: TodoItem['status']; children: TimelineEvent[] }
+      | { id: string; type: 'standalone'; event: Exclude<TimelineEvent, { type: 'todo_node' }> }
+    > = [];
+
+    let index = 0;
+    while (index < events.length) {
+      const event = events[index];
+      if (event.type !== 'todo_node') {
+        groups.push({ id: event.id, type: 'standalone', event });
+        index += 1;
+        continue;
+      }
+
+      const children: TimelineEvent[] = [];
+      index += 1;
+      while (index < events.length) {
+        const nextEvent = events[index];
+        if (nextEvent.type === 'todo_node') break;
+        if ('indent' in nextEvent && nextEvent.indent) {
+          children.push(nextEvent);
+          index += 1;
+          continue;
+        }
+        break;
+      }
+
+      groups.push({
+        id: event.id,
+        type: 'task_group',
+        title: event.title,
+        status: event.status,
+        children,
+      });
+    }
+
+    return groups;
+  }, [events]);
 
   const latestAiMessageIndex = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -485,6 +437,82 @@ export const HierarchicalTaskView: React.FC<HierarchicalTaskViewProps> = ({
   const latestSuggestions = latestAiMessageIndex >= 0 ? messages[latestAiMessageIndex]?.suggestedQuestions ?? [] : [];
   const showActions = !isStreaming && latestAiMessageIndex >= 0 && latestAiText.trim().length > 0;
 
+  const renderEventContent = (event: Exclude<TimelineEvent, { type: 'todo_node' }>) => {
+    if (event.type === 'user_message') {
+      return (
+        <div
+          style={{
+            position: event.sticky ? 'sticky' : 'relative',
+            top: event.sticky ? `${PINNED_USER_TOP_OFFSET}px` : undefined,
+            zIndex: event.sticky ? 2 : undefined,
+            display: 'flex',
+            justifyContent: 'flex-end',
+            paddingBottom: event.sticky ? 12 : 0,
+            marginBottom: event.sticky ? 8 : 0,
+            background: event.sticky ? 'linear-gradient(180deg, rgba(255,255,255,1) 0%, rgba(255,255,255,0.98) 75%, rgba(255,255,255,0) 100%)' : 'transparent',
+          }}
+        >
+          <div
+            className="chat-bubble-user"
+            style={{
+              maxWidth: '72%',
+              padding: '10px 14px',
+              borderRadius: 12,
+              borderBottomRightRadius: 4,
+              background: '#18181B',
+              color: '#fff',
+              fontSize: 13,
+              lineHeight: 1.6,
+              whiteSpace: 'pre-wrap',
+              boxShadow: event.sticky ? '0 4px 14px rgba(0,0,0,0.08)' : 'none',
+            }}
+          >
+            {event.text}
+          </div>
+        </div>
+      );
+    }
+
+    if (event.type === 'markdown_text') {
+      return (
+        <div
+          className="markdown-content"
+          dangerouslySetInnerHTML={renderMarkdown(event.text)}
+        />
+      );
+    }
+
+    if (event.type === 'thinking') {
+      return <ThinkingBlock content={event.text} isStreaming={isStreaming} defaultExpanded={false} renderMarkdown={renderMarkdown} />;
+    }
+
+    if (event.type === 'tool_step') {
+      return (
+        <ToolStep
+          toolName={event.step.toolName}
+          input={event.step.input || ''}
+          output={event.step.output}
+          status={event.step.status}
+        />
+      );
+    }
+
+    if (event.type === 'approval') {
+      if (event.approval.kind === 'content_apply') {
+        return null;
+      }
+      return (
+        <ApprovalCard
+          approval={event.approval}
+          onAccept={(approval) => onApprovalAction(event.messageIndex, approval, 'accepted')}
+          onReject={(approval) => onApprovalAction(event.messageIndex, approval, 'rejected')}
+        />
+      );
+    }
+
+    return <TypingIndicator />;
+  };
+
   return (
     <div
       style={{
@@ -494,89 +522,34 @@ export const HierarchicalTaskView: React.FC<HierarchicalTaskViewProps> = ({
         minHeight: isStreaming ? `${PINNED_REPLY_RESERVE_HEIGHT}px` : undefined,
       }}
     >
-      {events.map((event) => {
-        if (event.type === 'todo_node') {
-          return <TodoNodeRow key={event.id} title={event.title} status={event.status} />;
+      {renderableGroups.map((group, groupIndex) => {
+        if (group.type === 'standalone') {
+          return <div key={group.id}>{renderEventContent(group.event)}</div>;
         }
 
-        const content = (() => {
-          if (event.type === 'user_message') {
-            return (
-              <div
-                className="chat-bubble-user"
-                style={{
-                  alignSelf: 'flex-end',
-                  maxWidth: '85%',
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  borderBottomRightRadius: 4,
-                  background: '#18181B',
-                  color: '#fff',
-                  fontSize: 13,
-                  lineHeight: 1.6,
-                  whiteSpace: 'pre-wrap',
-                  position: event.sticky ? 'sticky' : 'relative',
-                  top: event.sticky ? `${PINNED_USER_TOP_OFFSET}px` : undefined,
-                  zIndex: event.sticky ? 2 : undefined,
-                }}
-              >
-                {event.text}
-              </div>
-            );
-          }
-
-          if (event.type === 'markdown_text') {
-            return (
-              <div
-                className="markdown-content"
-                dangerouslySetInnerHTML={renderMarkdown(event.text)}
-              />
-            );
-          }
-
-          if (event.type === 'thinking') {
-            return <ThinkingBlock text={event.text} />;
-          }
-
-          if (event.type === 'tool_step') {
-            return (
-              <ToolStep
-                toolName={event.step.toolName}
-                input={event.step.input || ''}
-                output={event.step.output}
-                status={event.step.status}
-              />
-            );
-          }
-
-          if (event.type === 'approval') {
-            return (
-              <ApprovalCard
-                approval={event.approval}
-                onAccept={(approval) => onApprovalAction(event.messageIndex, approval, 'accepted')}
-                onReject={(approval) => onApprovalAction(event.messageIndex, approval, 'rejected')}
-              />
-            );
-          }
-
-          return <TypingIndicator />;
-        })();
-
-        const shouldIndent = 'indent' in event && event.indent;
-
-        if (!shouldIndent) {
-          return <div key={event.id}>{content}</div>;
-        }
+        const taskStatus =
+          group.status === 'waiting_approval'
+            ? 'in_progress'
+            : group.status === 'completed'
+              ? 'completed'
+              : group.status === 'failed'
+                ? 'failed'
+                : group.status === 'in_progress'
+                  ? 'in_progress'
+                  : 'pending';
 
         return (
-          <div key={event.id} style={{ display: 'flex', alignItems: 'stretch' }}>
-            <div style={{ width: 16, flexShrink: 0, display: 'flex', justifyContent: 'center' }}>
-              <div style={{ width: 1, background: 'color-mix(in srgb, var(--c-border) 72%, transparent)' }} />
-            </div>
-            <div style={{ flex: 1, minWidth: 0, paddingLeft: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {content}
-            </div>
-          </div>
+          <TaskCard
+            key={group.id}
+            title={group.title}
+            status={taskStatus}
+            isExpanded
+            isLast={groupIndex === renderableGroups.length - 1}
+          >
+            {group.children.map((event) => (
+              <div key={event.id}>{renderEventContent(event as Exclude<TimelineEvent, { type: 'todo_node' }>)}</div>
+            ))}
+          </TaskCard>
         );
       })}
 

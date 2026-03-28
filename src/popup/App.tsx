@@ -15,7 +15,12 @@ import { useUserProfiles } from './hooks/useUserProfiles';
 import { usePlatformTargets } from './hooks/usePlatformTargets';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { useFileTree } from './hooks/useFileTree';
+import { useAutoHideScrollbar } from './hooks/useAutoHideScrollbar';
 import type { FileEntry } from './hooks/useFileTree';
+import type { AgentApprovalRequest } from './lib/agentRuntime';
+import { agentDB } from './lib/agentDB';
+import { chatDB } from './lib/chatDB';
+import { appendTaskSnapshots, buildTaskSnapshotEvents } from './lib/taskSnapshots';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 
@@ -150,7 +155,7 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
 
 // ── App ───────────────────────────────────────────────────────────────────
 
-const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/icon-128.png');
+const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/meloo-icon-48.png');
 
 export const App: React.FC = () => {
   const [contentType, setContentType] = useState<ContentType>('post');
@@ -162,6 +167,10 @@ export const App: React.FC = () => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [selectedTargets, setSelectedTargets] = useState<Record<string, PlatformTargetSelection>>({});
   const [autoPublish, setAutoPublish] = useState(false);
+  const [stagedContentReview, setStagedContentReview] = useState<{
+    approval: AgentApprovalRequest;
+    resolve: (status: 'accepted' | 'rejected') => Promise<void> | void;
+  } | null>(null);
   const visibleTargetPlatformIds = useMemo(
     () =>
       allPlatformConfigs
@@ -171,6 +180,8 @@ export const App: React.FC = () => {
   );
 
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const editorScroll = useAutoHideScrollbar();
+  const platformScroll = useAutoHideScrollbar();
   const filesRef = useRef<FileEntry[]>([]);
   const titleRef = useRef(title);
   const contentRef = useRef(content);
@@ -180,11 +191,11 @@ export const App: React.FC = () => {
   const contentTypeRef = useRef(contentType);
 
   const {
-    dirHandle, files, activeFile, fileSyncState, permState,
+    dirHandle, files, folders, activeFile, currentFile, fileSyncState, permState,
     isLoading: fileTreeLoading, error: fileTreeError,
     bindDirectory, unbindDirectory, requestPermission,
     openFile, notifyDocumentChange,
-    createFile, deleteFile, renameFile,
+    createFile, createFolder, deleteFile, renameFile,
   } = useFileTree({
     onExternalChange: (newContent, fileTitle) => {
       setContent(newContent);
@@ -308,6 +319,20 @@ export const App: React.FC = () => {
     }
   };
 
+  const openApprovalSourceIfNeeded = async (approval: AgentApprovalRequest) => {
+    const sourceFileName = approval.payload.sourceFileName?.trim();
+    if (!sourceFileName) return;
+    if (activeFileRef.current?.name === sourceFileName) return;
+
+    const entry = filesRef.current.find((file) => file.name === sourceFileName);
+    if (!entry) return;
+
+    await openFile(entry, {
+      title: titleRef.current,
+      content: contentRef.current,
+    });
+  };
+
   const handleEditorTitleChange = (newTitle: string) => {
     setTitle(newTitle);
     syncActiveFileDocument(newTitle, content);
@@ -335,6 +360,179 @@ export const App: React.FC = () => {
     void clearDraft();
   };
 
+  const patchChatSessionsForApproval = async (
+    approval: AgentApprovalRequest,
+    nextStatus: 'accepted' | 'rejected',
+  ) => {
+    const sessions = await chatDB.sessions.toArray();
+    const nextToolStatus: 'complete' | 'error' = nextStatus === 'accepted' ? 'complete' : 'error';
+    const nextTodoStatus: 'completed' | 'failed' = nextStatus === 'accepted' ? 'completed' : 'failed';
+
+    await Promise.all(
+      sessions.map(async (session) => {
+        let changed = false;
+        const nextMessages = session.messages.map((message) => {
+          if (!message.approvalRequests?.some((entry) => entry.id === approval.id)) {
+            return message;
+          }
+
+          changed = true;
+          const approvalRequests = message.approvalRequests.map((entry) =>
+            entry.id === approval.id ? { ...entry, status: nextStatus, updatedAt: Date.now() } : entry,
+          );
+          const toolSteps = message.toolSteps?.map((step) =>
+            step.status === 'waiting_approval' ? { ...step, status: nextToolStatus } : step,
+          );
+          const todos = message.todos?.map((todo) =>
+            todo.status === 'waiting_approval' ? { ...todo, status: nextTodoStatus } : todo,
+          );
+
+          return {
+            ...message,
+            approvalRequests,
+            toolSteps,
+            todos,
+            taskSnapshots: appendTaskSnapshots(
+              message.taskSnapshots,
+              buildTaskSnapshotEvents(
+                {
+                  approvalRequests,
+                  toolSteps,
+                  todos,
+                },
+                {
+                  approvalRequests: message.approvalRequests,
+                  toolSteps: message.toolSteps,
+                  todos: message.todos,
+                },
+              ),
+            ),
+          };
+        });
+
+        if (!changed) return;
+
+        await chatDB.sessions.put({
+          ...session,
+          messages: nextMessages,
+          updatedAt: Date.now(),
+        });
+      }),
+    );
+  };
+
+  const resolveApprovalLocally = async (
+    approval: AgentApprovalRequest,
+    nextStatus: 'accepted' | 'rejected',
+    overrides?: {
+      title?: string;
+      content?: string;
+    },
+  ) => {
+    if (nextStatus === 'accepted') {
+      await openApprovalSourceIfNeeded(approval);
+      const nextTitle = overrides?.title?.trim()
+        ? overrides.title
+        : approval.payload.title?.trim()
+          ? approval.payload.title
+          : approval.payload.sourceTitle ?? titleRef.current;
+      const nextContent = overrides?.content?.trim()
+        ? overrides.content
+        : approval.payload.content?.trim()
+          ? approval.payload.content
+          : approval.payload.sourceContent ?? contentRef.current;
+
+      setTitle(nextTitle);
+      setContent(nextContent);
+      syncActiveFileDocument(nextTitle, nextContent);
+    }
+
+    await agentDB.approvals.put({
+      ...approval,
+      status: nextStatus,
+      updatedAt: Date.now(),
+    });
+
+    if (approval.taskId) {
+      const task = await agentDB.tasks.get(approval.taskId);
+      if (task) {
+        await agentDB.tasks.put({
+          ...task,
+          status: nextStatus === 'accepted' ? 'completed' : 'cancelled',
+          updatedAt: Date.now(),
+        });
+      }
+    }
+
+    await patchChatSessionsForApproval(approval, nextStatus);
+    window.dispatchEvent(
+      new CustomEvent('meloo-agent-approval-updated', {
+        detail: {
+          approvalId: approval.id,
+          status: nextStatus,
+        },
+      }),
+    );
+  };
+
+  useEffect(() => {
+    if (stagedContentReview) return;
+
+    let cancelled = false;
+
+    const restorePendingApproval = async () => {
+      const approvals = await agentDB.approvals
+        .filter((entry) => entry.kind === 'content_apply' && entry.status === 'pending')
+        .toArray();
+
+      if (!approvals.length || cancelled) return;
+
+      const preferredSource = activeFileRef.current?.name;
+      const nextApproval = [...approvals]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .sort((a, b) => {
+          const aScore = preferredSource && a.payload.sourceFileName === preferredSource ? 1 : 0;
+          const bScore = preferredSource && b.payload.sourceFileName === preferredSource ? 1 : 0;
+          return bScore - aScore;
+        })[0];
+
+      if (!nextApproval || cancelled) return;
+
+      setStagedContentReview({
+        approval: nextApproval,
+        resolve: async (status) => {
+          await resolveApprovalLocally(nextApproval, status);
+        },
+      });
+    };
+
+    void restorePendingApproval();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stagedContentReview, activeFile?.name]);
+
+  const handleAcceptStagedReview = async (nextTitle?: string, nextContent?: string) => {
+    if (!stagedContentReview) return;
+    await resolveApprovalLocally(stagedContentReview.approval, 'accepted', {
+      title: nextTitle,
+      content: nextContent,
+    });
+    setStagedContentReview(null);
+  };
+
+  const handleRejectStagedReview = async () => {
+    if (!stagedContentReview) return;
+    await resolveApprovalLocally(stagedContentReview.approval, 'rejected');
+    setStagedContentReview(null);
+  };
+
+  const stagedReviewMatchesContext = Boolean(
+    !stagedContentReview?.approval.payload.sourceFileName ||
+      stagedContentReview.approval.payload.sourceFileName === activeFile?.name,
+  );
+
   return (
     <div style={{ height: '100vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--c-canvas)' }}>
 
@@ -347,7 +545,7 @@ export const App: React.FC = () => {
         zIndex: 50,
       }}>
         <div style={{
-          maxWidth: 1500, margin: '0 auto', padding: '0 32px',
+          maxWidth: 1500, margin: '0 auto', padding: '0 20px',
           height: 56, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         }}>
           {/* Logo */}
@@ -381,8 +579,8 @@ export const App: React.FC = () => {
       {/* ── Three-column main ───────────────────────────────────────── */}
       <main style={{
         flex: 1, minHeight: 0,
-        maxWidth: 1500, width: '100%', margin: '0 auto', padding: '0 32px',
-        display: 'grid', gridTemplateColumns: '380px 1fr 380px', gap: 24, alignItems: 'stretch',
+        maxWidth: 1500, width: '100%', margin: '0 auto', padding: '0 20px',
+        display: 'grid', gridTemplateColumns: '380px 1fr 380px', gap: 16, alignItems: 'stretch',
       }}>
         {/* FILE TREE column */}
         <div style={{
@@ -400,19 +598,21 @@ export const App: React.FC = () => {
             <FileTree
               dirHandle={dirHandle}
               files={files}
-              activeFile={activeFile}
+              folders={folders}
+              activeFile={currentFile}
               permState={permState}
               isLoading={fileTreeLoading}
               error={fileTreeError}
               onBind={() => void bindDirectory()}
               onUnbind={() => void unbindDirectory()}
               onOpenFile={handleOpenFile}
-              onCreateFile={async (name) => {
-                const entry = await createFile(name);
+              onCreateFile={async (name, parentPath) => {
+                const entry = await createFile(name, parentPath);
                 if (!entry) return false;
                 await openFile(entry, { title: '', content: '' });
                 return true;
               }}
+              onCreateFolder={(name, parentPath) => createFolder(name, parentPath)}
               onDeleteFile={(entry) => void deleteFile(entry)}
               onRenameFile={(entry, newName) => void renameFile(entry, newName)}
               onRequestPermission={() => void requestPermission()}
@@ -421,7 +621,11 @@ export const App: React.FC = () => {
         </div>
 
         {/* LEFT: content editing — outer = scroll container, inner = flex layout */}
-        <div style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}>
+        <div
+          className={editorScroll.scrollbarClassName}
+          onScroll={editorScroll.handleScroll}
+          style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}
+        >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '36px 0 60px' }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>创作内容</h2>
@@ -445,8 +649,18 @@ export const App: React.FC = () => {
           <ContentEditor
             contentType={contentType} title={title} onTitleChange={handleEditorTitleChange}
             content={content} onContentChange={handleEditorContentChange}
-            activeFileName={activeFile?.name}
+            activeFileName={currentFile?.name}
             fileSyncState={activeFile ? fileSyncState : 'idle'}
+            stagedReview={stagedContentReview?.approval ?? null}
+            stagedReviewMatchesContext={stagedReviewMatchesContext}
+            onAcceptStagedReview={(nextTitle, nextContent) => {
+              void handleAcceptStagedReview(nextTitle, nextContent);
+            }}
+            onRejectStagedReview={handleRejectStagedReview}
+            onOpenStagedReviewSource={() => {
+              if (!stagedContentReview) return;
+              void openApprovalSourceIfNeeded(stagedContentReview.approval);
+            }}
             coverImageDataUrl={coverImageDataUrl} onCoverImageChange={setCoverImageDataUrl}
             imageDataUrls={imageDataUrls} onImagesChange={setImageDataUrls}
             audioDataUrl={audioDataUrl} onAudioChange={setAudioDataUrl}
@@ -520,7 +734,11 @@ export const App: React.FC = () => {
             borderRadius: 12, overflow: 'hidden',
             display: 'flex', flexDirection: 'column',
           }}>
-            <div style={{ flex: 1, overflowY: 'auto', padding: 16, scrollbarGutter: 'stable' }}>
+            <div
+              className={platformScroll.scrollbarClassName}
+              onScroll={platformScroll.handleScroll}
+              style={{ flex: 1, overflowY: 'auto', padding: 16, scrollbarGutter: 'stable' }}
+            >
               <PlatformGrid
                 contentType={contentType} selected={selectedPlatforms}
                 onChange={setSelectedPlatforms} loginStatuses={loginStatuses}
@@ -616,9 +834,20 @@ export const App: React.FC = () => {
             void deleteFile(entry);
           }
         },
+        onSetContentType: (nextType) => {
+          setContentType(nextType);
+        },
         onSelectPlatforms: setSelectedPlatforms,
         onToggleAutoPublish: setAutoPublish,
         onTriggerSync: handleSync,
+        onStageContentReview: (approval, resolve) => {
+          setStagedContentReview({ approval, resolve });
+        },
+        onClearStagedContentReview: (approvalId) => {
+          setStagedContentReview((current) =>
+            current?.approval.id === approvalId ? null : current
+          );
+        },
         getCurrentState: () => ({
           contentType: contentTypeRef.current,
           title: titleRef.current,

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import TurndownService from 'turndown';
 import { renderMarkdownPreviewHtml } from './MarkdownPreview';
+import { useAutoHideScrollbar } from '../hooks/useAutoHideScrollbar';
 import {
   cloneBlockWithId,
   ensureBlocksNotEmpty,
+  isStandaloneImageHtml,
   parseMarkdownToBlocks,
   serializeBlockToMarkdown,
   serializeBlocksToMarkdown,
@@ -46,7 +48,6 @@ interface MenuState {
 }
 
 interface InlineBubbleState {
-  blockId: string;
   top: number;
   left: number;
 }
@@ -62,6 +63,9 @@ interface SlashState {
 interface PendingFocusTarget {
   blockId: string;
   placement: 'start' | 'end';
+  listItemIndex?: number;
+  listItemTextOffset?: number;
+  textOffset?: number;
 }
 
 const TURN_INTO_OPTIONS: TurnIntoOption[] = [
@@ -85,6 +89,28 @@ const INLINE_BUBBLE_ACTIONS: Array<{ label: string; value: InlineAction }> = [
   { label: 'S', value: 'strikethrough' },
 ];
 
+const LOCAL_FILE_PATH_REGEXP =
+  /^(?:file:\/\/|\/Users\/|\/Volumes\/|\/private\/|\/home\/|\/mnt\/|[A-Za-z]:[\\/])/i;
+
+const configureTurndownService = (service: TurndownService): TurndownService => {
+  service.addRule('preserve-local-image-html', {
+    filter: (node) => {
+      if (!(node instanceof HTMLElement) || node.tagName !== 'IMG') return false;
+      const source = node.getAttribute('src') ?? '';
+      return node.hasAttribute('style') || LOCAL_FILE_PATH_REGEXP.test(source);
+    },
+    replacement: (_content, node) => (node instanceof HTMLElement ? node.outerHTML : ''),
+  });
+
+  return service;
+};
+
+const syncTurndown = configureTurndownService(new TurndownService({
+  headingStyle: 'atx',
+  bulletListMarker: '-',
+  codeBlockStyle: 'fenced',
+}));
+
 const escapeHtml = (value: string): string =>
   value
     .replace(/&/g, '&amp;')
@@ -103,11 +129,13 @@ const getHandleTop = (block: MarkdownBlock): number => {
   switch (block.type) {
     case 'divider':
       return 3;
+    case 'heading':
+      return 5;
     case 'code-block':
     case 'raw-markdown':
       return 10;
     default:
-      return 9;
+      return 3;
   }
 };
 
@@ -180,13 +208,58 @@ const setTextEditableValue = (
   }
 };
 
+const isHeadingMarkerOnlyText = (value: string): boolean => /^#{1,6}\s*$/.test(value.trimEnd());
+
+const isListLikeBlock = (
+  block: MarkdownBlock
+): block is Extract<MarkdownBlock, { type: 'bulleted-list' | 'numbered-list' | 'task-list' }> =>
+  block.type === 'bulleted-list' || block.type === 'numbered-list' || block.type === 'task-list';
+
+const isNodeConnectedToDocument = (node: Node | null | undefined): boolean => {
+  if (!node) return false;
+  return node.isConnected && !!node.ownerDocument?.contains(node);
+};
+
+const replaceSelectionRangeSafely = (range: Range): boolean => {
+  const selection = window.getSelection();
+  if (!selection) return false;
+
+  if (
+    !isNodeConnectedToDocument(range.startContainer) ||
+    !isNodeConnectedToDocument(range.endContainer)
+  ) {
+    return false;
+  }
+
+  try {
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const getSelectionOffsetsWithin = (
   root: HTMLElement
 ): { start: number; end: number; collapsed: boolean } | null => {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0) return null;
 
-  const range = selection.getRangeAt(0);
+  let range: Range;
+  try {
+    range = selection.getRangeAt(0);
+  } catch {
+    return null;
+  }
+
+  if (
+    !isNodeConnectedToDocument(range.startContainer) ||
+    !isNodeConnectedToDocument(range.endContainer)
+  ) {
+    return null;
+  }
+
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
 
   const measureOffset = (container: Node, offset: number): number => {
@@ -204,15 +277,255 @@ const getSelectionOffsetsWithin = (
 };
 
 const focusBlockBoundary = (node: HTMLElement, placement: 'start' | 'end'): void => {
+  if (!isNodeConnectedToDocument(node)) return;
   const selection = window.getSelection();
   if (!selection) return;
 
   const range = document.createRange();
   range.selectNodeContents(node);
   range.collapse(placement === 'start');
-  selection.removeAllRanges();
-  selection.addRange(range);
-  node.focus();
+  if (!replaceSelectionRangeSafely(range)) return;
+  const host = node.closest('[contenteditable="true"]');
+  if (host instanceof HTMLElement) {
+    host.focus();
+  }
+};
+
+const focusListItem = (
+  node: HTMLElement,
+  itemIndex: number,
+  placement: 'start' | 'end',
+  textOffset?: number
+): void => {
+  if (!isNodeConnectedToDocument(node)) return;
+  const items = Array.from(node.querySelectorAll('li'));
+  const item = items[itemIndex] as HTMLElement | undefined;
+  if (!item) {
+    focusBlockBoundary(node, placement);
+    return;
+  }
+
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT, {
+    acceptNode(textNode) {
+      return textNode.textContent && textNode.textContent.length > 0
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP;
+    },
+  });
+
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    textNodes.push(current as Text);
+    current = walker.nextNode();
+  }
+
+  const range = document.createRange();
+  if (textNodes.length > 0 && typeof textOffset === 'number') {
+    let remaining = Math.max(0, textOffset);
+    let targetNode = textNodes[textNodes.length - 1];
+    let targetOffset = targetNode.textContent?.length ?? 0;
+
+    for (const textNode of textNodes) {
+      const length = textNode.textContent?.length ?? 0;
+      if (remaining <= length) {
+        targetNode = textNode;
+        targetOffset = remaining;
+        break;
+      }
+      remaining -= length;
+    }
+
+    range.setStart(targetNode, targetOffset);
+    range.collapse(true);
+  } else if (textNodes.length > 0) {
+    const target = placement === 'start' ? textNodes[0] : textNodes[textNodes.length - 1];
+    range.setStart(target, placement === 'start' ? 0 : target.textContent?.length ?? 0);
+    range.collapse(true);
+  } else {
+    range.selectNodeContents(item);
+    range.collapse(placement === 'start');
+  }
+
+  if (!replaceSelectionRangeSafely(range)) return;
+  const host = node.closest('[contenteditable="true"]');
+  if (host instanceof HTMLElement) {
+    host.focus();
+  }
+};
+
+const focusTextOffset = (node: HTMLElement, offset: number): void => {
+  if (!isNodeConnectedToDocument(node)) return;
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  const range = document.createRange();
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
+  let remaining = Math.max(0, offset);
+  let current = walker.nextNode();
+  let lastTextNode: Text | null = null;
+
+  while (current) {
+    const textNode = current as Text;
+    const length = textNode.textContent?.length ?? 0;
+    lastTextNode = textNode;
+
+    if (remaining <= length) {
+      range.setStart(textNode, remaining);
+      range.collapse(true);
+      if (!replaceSelectionRangeSafely(range)) return;
+      const host = node.closest('[contenteditable="true"]');
+      if (host instanceof HTMLElement) {
+        host.focus();
+      }
+      return;
+    }
+
+    remaining -= length;
+    current = walker.nextNode();
+  }
+
+  if (lastTextNode) {
+    range.setStart(lastTextNode, lastTextNode.textContent?.length ?? 0);
+    range.collapse(true);
+    if (!replaceSelectionRangeSafely(range)) return;
+  } else {
+    focusBlockBoundary(node, 'end');
+    return;
+  }
+
+  const host = node.closest('[contenteditable="true"]');
+  if (host instanceof HTMLElement) {
+    host.focus();
+  }
+};
+
+const insertPlainTextAtSelection = (text: string): void => {
+  const normalized = text.replace(/\r\n?/g, '\n');
+  if (typeof document.execCommand === 'function') {
+    const inserted = document.execCommand('insertText', false, normalized);
+    if (inserted) {
+      return;
+    }
+  }
+
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return;
+
+  let range: Range;
+  try {
+    range = selection.getRangeAt(0);
+  } catch {
+    return;
+  }
+
+  if (
+    !isNodeConnectedToDocument(range.startContainer) ||
+    !isNodeConnectedToDocument(range.endContainer)
+  ) {
+    return;
+  }
+
+  range.deleteContents();
+  const textNode = document.createTextNode(normalized);
+  try {
+    range.insertNode(textNode);
+    range.setStartAfter(textNode);
+    range.collapse(true);
+    replaceSelectionRangeSafely(range);
+  } catch {
+    return;
+  }
+};
+
+const looksLikeMarkdownPaste = (text: string): boolean => {
+  const normalized = text.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return false;
+
+  return (
+    /^#{1,6}\s+/m.test(normalized) ||
+    /^>\s+/m.test(normalized) ||
+    /^[-*+]\s+/.test(normalized) ||
+    /^\d+\.\s+/.test(normalized) ||
+    /^[-*+]\s+\[( |x|X)\]\s+/m.test(normalized) ||
+    /^(```|~~~)/m.test(normalized) ||
+    /^\s*(-{3,}|\*{3,}|_{3,})\s*$/m.test(normalized) ||
+    normalized.includes('\n\n')
+  );
+};
+
+const syncEditableNodeWithBlock = (node: HTMLElement, block: MarkdownBlock): void => {
+  if (block.type === 'raw-markdown') {
+    if (isStandaloneImageHtml(block.raw)) {
+      const nextHtml = renderMarkdownPreviewHtml(block.raw);
+      if (node.innerHTML !== nextHtml) {
+        node.innerHTML = nextHtml;
+      }
+      return;
+    }
+    const nextText = block.raw;
+    if (node.textContent !== nextText) {
+      node.textContent = nextText;
+    }
+    return;
+  }
+
+  const nextHtml = renderMarkdownPreviewHtml(serializeBlockToMarkdown(block));
+  if (node.innerHTML !== nextHtml) {
+    node.innerHTML = nextHtml;
+  }
+};
+
+const doesEditableNodeMatchBlock = (
+  node: HTMLElement,
+  block: MarkdownBlock,
+  blockMarkdown: string
+): boolean => {
+  if (block.type === 'raw-markdown') {
+    if (isStandaloneImageHtml(block.raw)) {
+      return node.querySelector('img') !== null;
+    }
+    return (node.textContent ?? '') === block.raw;
+  }
+
+  try {
+    return syncTurndown.turndown(node.innerHTML).trim() === blockMarkdown.trim();
+  } catch {
+    return false;
+  }
+};
+
+const getListItemContext = (
+  root: HTMLElement
+): { itemIndex: number; offset: number; collapsed: boolean; text: string } | null => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+
+  const li = (range.startContainer instanceof HTMLElement
+    ? range.startContainer
+    : range.startContainer.parentElement)?.closest('li');
+
+  if (!(li instanceof HTMLElement) || !root.contains(li)) return null;
+
+  const items = Array.from(root.querySelectorAll('li'));
+  const itemIndex = items.indexOf(li);
+  if (itemIndex < 0) return null;
+
+  const offsets = getSelectionOffsetsWithin(li);
+  if (!offsets) return null;
+
+  return {
+    itemIndex,
+    offset: offsets.start,
+    collapsed: offsets.collapsed,
+    text: (li.textContent ?? '').trim(),
+  };
 };
 
 const slugify = (value: string): string => value.toLowerCase().replace(/\s+/g, '-');
@@ -221,6 +534,138 @@ const getBlockIdFromNode = (node: Node | null): string | null => {
   if (!node) return null;
   const element = (node instanceof HTMLElement ? node : node.parentElement)?.closest('[data-block-id]');
   return element instanceof HTMLElement ? element.dataset.blockId ?? null : null;
+};
+
+const getSelectedBlockIdsWithinRoot = (root: HTMLElement): string[] => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return [];
+
+  let range: Range;
+  try {
+    range = selection.getRangeAt(0);
+  } catch {
+    return [];
+  }
+  const blockIds: string[] = [];
+
+  Array.from(root.children).forEach((child) => {
+    if (!(child instanceof HTMLElement)) return;
+    const blockId = child.dataset.blockId;
+    if (!blockId) return;
+
+    try {
+      if (range.intersectsNode(child)) {
+        blockIds.push(blockId);
+      }
+    } catch {
+      // ignore invalid intersections
+    }
+  });
+
+  return blockIds;
+};
+
+const getSelectionRangeWithinRoot = (root: HTMLElement): Range | null => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  let range: Range;
+  try {
+    range = selection.getRangeAt(0);
+  } catch {
+    return null;
+  }
+
+  if (
+    !isNodeConnectedToDocument(range.startContainer) ||
+    !isNodeConnectedToDocument(range.endContainer)
+  ) {
+    return null;
+  }
+
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) {
+    return null;
+  }
+
+  return range;
+};
+
+const getNodePathWithinRoot = (root: Node, node: Node): number[] | null => {
+  const path: number[] = [];
+  let current: Node | null = node;
+
+  while (current && current !== root) {
+    const parent = current.parentNode;
+    if (!parent) return null;
+    const index = Array.prototype.indexOf.call(parent.childNodes, current);
+    if (index < 0) return null;
+    path.unshift(index);
+    current = parent;
+  }
+
+  return current === root ? path : null;
+};
+
+const getNodeByPathWithinRoot = (root: Node, path: number[]): Node | null => {
+  let current: Node | null = root;
+
+  for (const index of path) {
+    current = current?.childNodes[index] ?? null;
+    if (!current) return null;
+  }
+
+  return current;
+};
+
+const cloneRangeWithinRoot = (
+  sourceRoot: HTMLElement,
+  targetRoot: HTMLElement,
+  sourceRange: Range
+): Range | null => {
+  const startPath = getNodePathWithinRoot(sourceRoot, sourceRange.startContainer);
+  const endPath = getNodePathWithinRoot(sourceRoot, sourceRange.endContainer);
+  if (!startPath || !endPath) return null;
+
+  const startNode = getNodeByPathWithinRoot(targetRoot, startPath);
+  const endNode = getNodeByPathWithinRoot(targetRoot, endPath);
+  if (!startNode || !endNode) return null;
+
+  try {
+    const range = document.createRange();
+    range.setStart(startNode, sourceRange.startOffset);
+    range.setEnd(endNode, sourceRange.endOffset);
+    return range;
+  } catch {
+    return null;
+  }
+};
+
+const getPointOffsetWithinRoot = (root: HTMLElement, container: Node, offset: number): number | null => {
+  if (container !== root && !root.contains(container)) return null;
+
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(root);
+    range.setEnd(container, offset);
+    return range.toString().length;
+  } catch {
+    return null;
+  }
+};
+
+const focusSelectionEditableHost = (fallbackNode?: HTMLElement | null): void => {
+  const selection = window.getSelection();
+  const host =
+    (selection?.anchorNode instanceof HTMLElement
+      ? selection.anchorNode
+      : selection?.anchorNode?.parentElement
+    )?.closest('[contenteditable="true"]') ??
+    fallbackNode?.closest('[contenteditable="true"]') ??
+    fallbackNode;
+
+  if (host instanceof HTMLElement) {
+    host.focus();
+  }
 };
 
 const filterSlashOptions = (query: string): TurnIntoOption[] => {
@@ -232,6 +677,88 @@ const filterSlashOptions = (query: string): TurnIntoOption[] => {
     const value = slugify(option.value);
     return label.includes(normalized) || value.includes(normalized) || option.aliases.some((alias) => alias.includes(normalized));
   });
+};
+
+const markdownOffsetFromPlainTextOffset = (source: string, plainOffset: number): number => {
+  if (plainOffset <= 0) return 0;
+
+  let sourceIndex = 0;
+  let visibleCount = 0;
+
+  const consumeVisibleText = (text: string): boolean => {
+    let index = 0;
+    while (index < text.length) {
+      if (visibleCount >= plainOffset) return true;
+      const codePoint = text.codePointAt(index);
+      if (codePoint == null) break;
+      index += codePoint > 0xffff ? 2 : 1;
+      visibleCount += 1;
+    }
+    return visibleCount >= plainOffset;
+  };
+
+  while (sourceIndex < source.length) {
+    if (visibleCount >= plainOffset) return sourceIndex;
+
+    if (source[sourceIndex] === '\\' && sourceIndex + 1 < source.length) {
+      sourceIndex += 1;
+      if (consumeVisibleText(source[sourceIndex])) {
+        return sourceIndex + 1;
+      }
+      sourceIndex += 1;
+      continue;
+    }
+
+    if (source.startsWith('![', sourceIndex) || source[sourceIndex] === '[') {
+      const imagePrefix = source.startsWith('![', sourceIndex);
+      const labelStart = sourceIndex + (imagePrefix ? 2 : 1);
+      const labelEnd = source.indexOf(']', labelStart);
+      if (labelEnd > -1 && source[labelEnd + 1] === '(') {
+        const urlEnd = source.indexOf(')', labelEnd + 2);
+        if (urlEnd > -1) {
+          const label = source.slice(labelStart, labelEnd);
+          if (consumeVisibleText(label)) {
+            const needed = plainOffset - (visibleCount - [...label].length);
+            let consumed = 0;
+            for (let index = 0; index < label.length; ) {
+              const codePoint = label.codePointAt(index);
+              if (codePoint == null) break;
+              const step = codePoint > 0xffff ? 2 : 1;
+              consumed += 1;
+              if (consumed >= needed) {
+                return labelStart + index + step;
+              }
+              index += step;
+            }
+          }
+          sourceIndex = urlEnd + 1;
+          continue;
+        }
+      }
+    }
+
+    if (
+      source.startsWith('**', sourceIndex) ||
+      source.startsWith('__', sourceIndex) ||
+      source.startsWith('~~', sourceIndex)
+    ) {
+      sourceIndex += 2;
+      continue;
+    }
+
+    if (source[sourceIndex] === '*' || source[sourceIndex] === '_' || source[sourceIndex] === '`') {
+      sourceIndex += 1;
+      continue;
+    }
+
+    const codePoint = source.codePointAt(sourceIndex);
+    if (codePoint == null) break;
+    const step = codePoint > 0xffff ? 2 : 1;
+    sourceIndex += step;
+    visibleCount += 1;
+  }
+
+  return source.length;
 };
 
 const createBlockFromCommand = (block: MarkdownBlock, command: TurnIntoAction): MarkdownBlock => {
@@ -258,14 +785,14 @@ interface EditableBlockProps {
   block: MarkdownBlock;
   placeholder?: string;
   showPlaceholder: boolean;
+  isEditing: boolean;
+  shouldForceSync: boolean;
   handleVisible: boolean;
   handleHighlighted: boolean;
   isActive: boolean;
   onHandleMouseDown: (blockId: string) => void;
   onHandleClick: (blockId: string, rect: DOMRect) => void;
-  onInputHtml: (blockId: string, html: string) => void;
-  onMaybeTriggerSlash: (blockId: string, plainText: string, rect: DOMRect) => void;
-  onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>, blockId: string) => void;
+  onForcedSyncComplete: (blockId: string) => void;
   onHoverChange: (blockId: string | null) => void;
   registerRef: (blockId: string, node: HTMLDivElement | null) => void;
 }
@@ -274,14 +801,14 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   block,
   placeholder,
   showPlaceholder,
+  isEditing,
+  shouldForceSync,
   handleVisible,
   handleHighlighted,
   isActive,
   onHandleMouseDown,
   onHandleClick,
-  onInputHtml,
-  onMaybeTriggerSlash,
-  onKeyDown,
+  onForcedSyncComplete,
   onHoverChange,
   registerRef,
 }) => {
@@ -291,22 +818,35 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   const [isCodeBlockHovered, setIsCodeBlockHovered] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const blockMarkdown = useMemo(() => serializeBlockToMarkdown(block), [block]);
+  const rendersRawImagePreview = block.type === 'raw-markdown' && isStandaloneImageHtml(block.raw);
   const blockHtml = useMemo(() => {
-    if (block.type === 'raw-markdown') {
+    if (block.type === 'raw-markdown' && !rendersRawImagePreview) {
       return '';
     }
     return renderMarkdownPreviewHtml(blockMarkdown);
-  }, [block.type, blockMarkdown]);
+  }, [block.type, blockMarkdown, rendersRawImagePreview]);
 
   useEffect(() => {
     const node = contentRef.current;
     if (!node) return;
-    if (document.activeElement === node) return;
+    const selection = window.getSelection();
+    if (
+      !shouldForceSync &&
+      selection &&
+      selection.rangeCount > 0 &&
+      (node.contains(selection.anchorNode) || node.contains(selection.focusNode)) &&
+      doesEditableNodeMatchBlock(node, block, blockMarkdown)
+    ) {
+      return;
+    }
 
-    if (block.type === 'raw-markdown') {
+    if (block.type === 'raw-markdown' && !rendersRawImagePreview) {
       const nextText = block.raw;
       if (node.textContent !== nextText) {
         node.textContent = nextText;
+      }
+      if (shouldForceSync) {
+        onForcedSyncComplete(block.id);
       }
       return;
     }
@@ -314,7 +854,10 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
     if (node.innerHTML !== blockHtml) {
       node.innerHTML = blockHtml;
     }
-  }, [block.type, blockHtml, block]);
+    if (shouldForceSync) {
+      onForcedSyncComplete(block.id);
+    }
+  }, [block.type, blockHtml, block, blockMarkdown, shouldForceSync, onForcedSyncComplete, rendersRawImagePreview]);
 
   useEffect(() => {
     return () => {
@@ -341,13 +884,14 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
       style={{
         position: 'relative',
         paddingLeft: 26,
-        marginBottom: 6,
-        minHeight: block.type === 'divider' ? 18 : 34,
+        marginBottom: 1,
+        minHeight: block.type === 'divider' ? 18 : 26,
       }}
     >
       <button
         type="button"
         aria-label="Block actions"
+        contentEditable={false}
         onMouseDown={(event) => {
           event.preventDefault();
           onHandleMouseDown(block.id);
@@ -419,8 +963,9 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             transition: 'background .12s ease-out, box-shadow .12s ease-out',
           }}
         >
-          {showPlaceholder && emptyBlock && (
+          {showPlaceholder && emptyBlock && !isEditing && (
             <div
+              contentEditable={false}
               style={{
                 position: 'absolute',
                 top: block.type === 'code-block' ? 14 : 10,
@@ -439,6 +984,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
             <button
               type="button"
               aria-label="复制代码"
+              contentEditable={false}
               onMouseDown={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -495,52 +1041,44 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
               </svg>
             </button>
           )}
-
           <div
             ref={(node) => {
               contentRef.current = node;
               registerRef(block.id, node);
             }}
-            className={block.type === 'raw-markdown' ? '' : 'cs-md'}
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck={block.type !== 'code-block' && block.type !== 'raw-markdown'}
+            className={block.type === 'raw-markdown' && !rendersRawImagePreview ? '' : 'cs-md'}
             data-block-id={block.id}
-            onKeyDown={(event) => onKeyDown(event, block.id)}
-            onInput={(event) => {
-              const node = event.currentTarget;
-              const plainText = (node.textContent ?? '').trim();
-              onInputHtml(block.id, block.type === 'raw-markdown' ? escapeHtml(node.textContent ?? '') : node.innerHTML);
-              onMaybeTriggerSlash(block.id, plainText, node.getBoundingClientRect());
-            }}
-            onBlur={(event) => {
-              const node = event.currentTarget;
-              const plainText = (node.textContent ?? '').trim();
-              onMaybeTriggerSlash(block.id, plainText, node.getBoundingClientRect());
-            }}
+            data-block-content="true"
             style={{
-              minHeight: block.type === 'code-block' || block.type === 'raw-markdown' ? 96 : 34,
-              padding: block.type === 'code-block' || block.type === 'raw-markdown' ? '14px' : '8px 12px',
+              minHeight:
+                block.type === 'code-block' || (block.type === 'raw-markdown' && !rendersRawImagePreview)
+                  ? 96
+                  : 26,
+              padding:
+                block.type === 'code-block' || (block.type === 'raw-markdown' && !rendersRawImagePreview)
+                  ? '14px'
+                  : '2px 12px',
               outline: 'none',
               borderRadius: 10,
               border:
-                block.type === 'raw-markdown'
+                block.type === 'raw-markdown' && !rendersRawImagePreview
                   ? '1px dashed var(--c-warning)'
                   : '1px solid transparent',
               background:
-                block.type === 'raw-markdown'
+                block.type === 'raw-markdown' && !rendersRawImagePreview
                   ? 'color-mix(in srgb, var(--c-warning) 10%, transparent)'
                   : 'transparent',
               overflow: 'visible',
-              whiteSpace: block.type === 'raw-markdown' ? 'pre-wrap' : undefined,
+              whiteSpace: block.type === 'raw-markdown' && !rendersRawImagePreview ? 'pre-wrap' : undefined,
               fontFamily:
-                block.type === 'code-block' || block.type === 'raw-markdown'
+                block.type === 'code-block' || (block.type === 'raw-markdown' && !rendersRawImagePreview)
                   ? "'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace"
                   : undefined,
             }}
           />
-          {block.type === 'raw-markdown' && (
+          {block.type === 'raw-markdown' && !rendersRawImagePreview && (
             <div
+              contentEditable={false}
               style={{
                 marginTop: 4,
                 paddingLeft: 12,
@@ -562,25 +1100,34 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   onChange,
   placeholder = BLOCK_PLACEHOLDER,
 }) => {
-  const turndown = useMemo(() => {
-    const service = new TurndownService({
+  const turndown = useMemo(
+    () =>
+      configureTurndownService(
+        new TurndownService({
       headingStyle: 'atx',
       bulletListMarker: '-',
       codeBlockStyle: 'fenced',
-    });
-    return service;
-  }, []);
+        })
+      ),
+    []
+  );
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<string, HTMLDivElement>());
   const lastSerializedRef = useRef(content);
   const selectionInProgressRef = useRef(false);
+  const inlineBubbleMouseSelectionRef = useRef(false);
+  const forceSyncBlockIdsRef = useRef<Set<string>>(new Set());
+  const shouldSyncRootFromNextInputRef = useRef(false);
+  const menuScroll = useAutoHideScrollbar();
   const [blocks, setBlocks] = useState<MarkdownBlock[]>(() => ensureBlocksNotEmpty(parseMarkdownToBlocks(content)));
   const blocksRef = useRef(blocks);
+  const [forceSyncVersion, setForceSyncVersion] = useState(0);
   const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
   const [hoveredTurnInto, setHoveredTurnInto] = useState<TurnIntoAction | null>(null);
   const [pendingMenuBlockId, setPendingMenuBlockId] = useState<string | null>(null);
   const [pendingFocus, setPendingFocus] = useState<PendingFocusTarget | null>(null);
+  const [activeEditingBlockId, setActiveEditingBlockId] = useState<string | null>(null);
   const [menuState, setMenuState] = useState<MenuState | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
   const [inlineBubble, setInlineBubble] = useState<InlineBubbleState | null>(null);
@@ -595,7 +1142,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     const nextBlocks = ensureBlocksNotEmpty(parseMarkdownToBlocks(content));
     lastSerializedRef.current = content;
     blocksRef.current = nextBlocks;
+    forceSyncBlockIdsRef.current = new Set(nextBlocks.map((block) => block.id));
     setBlocks(nextBlocks);
+    setForceSyncVersion((value) => value + 1);
   }, [content]);
 
   useEffect(() => {
@@ -614,8 +1163,21 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
     const raf = window.requestAnimationFrame(() => {
       const node = blockRefs.current.get(pendingFocus.blockId);
-      if (node) {
-        focusBlockBoundary(node, pendingFocus.placement);
+      const block = blocksRef.current.find((item) => item.id === pendingFocus.blockId);
+      if (node && block && isNodeConnectedToDocument(node)) {
+        syncEditableNodeWithBlock(node, block);
+        if (typeof pendingFocus.listItemIndex === 'number') {
+          focusListItem(
+            node,
+            pendingFocus.listItemIndex,
+            pendingFocus.placement,
+            pendingFocus.listItemTextOffset
+          );
+        } else if (typeof pendingFocus.textOffset === 'number') {
+          focusTextOffset(node, pendingFocus.textOffset);
+        } else {
+          focusBlockBoundary(node, pendingFocus.placement);
+        }
       }
       setPendingFocus(null);
     });
@@ -634,6 +1196,40 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     },
     [onChange]
   );
+
+  const requestForcedBlockSync = useCallback((blockIds: string[]) => {
+    let changed = false;
+    blockIds.forEach((blockId) => {
+      if (!forceSyncBlockIdsRef.current.has(blockId)) {
+        forceSyncBlockIdsRef.current.add(blockId);
+        changed = true;
+      }
+    });
+    if (changed) {
+      setForceSyncVersion((value) => value + 1);
+    }
+  }, []);
+
+  const handleForcedSyncComplete = useCallback((blockId: string) => {
+    if (!forceSyncBlockIdsRef.current.delete(blockId)) return;
+    setForceSyncVersion((value) => value + 1);
+  }, []);
+
+  const updateActiveEditingBlockFromSelection = useCallback(() => {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || !rootRef.current) {
+      setActiveEditingBlockId(null);
+      return;
+    }
+
+    const anchorNode = selection.anchorNode;
+    if (!anchorNode || !rootRef.current.contains(anchorNode)) {
+      setActiveEditingBlockId(null);
+      return;
+    }
+
+    setActiveEditingBlockId(getBlockIdFromNode(anchorNode));
+  }, []);
 
   const replaceBlockWithBlocks = useCallback(
     (blockId: string, replacement: MarkdownBlock[]) => {
@@ -673,6 +1269,14 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       if (!currentBlock) return;
 
       if (currentBlock.type === 'raw-markdown') {
+        if (isStandaloneImageHtml(currentBlock.raw)) {
+          if (node.querySelector('img')) {
+            replaceBlockWithBlocks(blockId, [currentBlock]);
+            return;
+          }
+          replaceBlockWithBlocks(blockId, [cloneBlockWithId(parseMarkdownToBlocks('')[0], blockId)]);
+          return;
+        }
         replaceBlockWithBlocks(blockId, [{ ...currentBlock, raw: node.textContent ?? '' }]);
         return;
       }
@@ -688,30 +1292,345 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     [replaceBlockWithBlocks, turndown]
   );
 
-  const handleBlockHtmlInput = useCallback(
-    (blockId: string, html: string) => {
-      void html;
-      syncBlockFromDom(blockId);
+  const parseBlocksFromEditorRoot = useCallback(
+    (root: HTMLElement): MarkdownBlock[] => {
+      const nextBlocks: MarkdownBlock[] = [];
+
+      const appendParsedBlocks = (
+        markdown: string,
+        preferredBlockId?: string | null
+      ): void => {
+        if (!markdown.trim()) return;
+        const parsedBlocks = ensureBlocksNotEmpty(parseMarkdownToBlocks(markdown));
+        parsedBlocks.forEach((block, index) => {
+          nextBlocks.push(index === 0 && preferredBlockId ? cloneBlockWithId(block, preferredBlockId) : block);
+        });
+      };
+
+      Array.from(root.childNodes).forEach((child) => {
+        if (
+          child instanceof HTMLElement &&
+          child.dataset.blockId &&
+          child.dataset.blockContent !== 'true'
+        ) {
+          const blockId = child.dataset.blockId;
+          const currentBlock = blocksRef.current.find((block) => block.id === blockId);
+
+          if (currentBlock?.type === 'divider') {
+            nextBlocks.push(currentBlock);
+            return;
+          }
+
+          const contentNode = child.querySelector('[data-block-content="true"]');
+          if (!(contentNode instanceof HTMLElement)) {
+            appendParsedBlocks((child.textContent ?? '').trim(), blockId);
+            return;
+          }
+
+          if (currentBlock?.type === 'raw-markdown') {
+            if (isStandaloneImageHtml(currentBlock.raw)) {
+              if (contentNode.querySelector('img')) {
+                nextBlocks.push(currentBlock);
+              } else {
+                nextBlocks.push(cloneBlockWithId(parseMarkdownToBlocks('')[0], blockId));
+              }
+              return;
+            }
+            nextBlocks.push({ ...(currentBlock ?? { id: blockId, type: 'raw-markdown', raw: '' }), raw: contentNode.textContent ?? '' });
+            return;
+          }
+
+          const markdown = turndown.turndown(contentNode.innerHTML).trim();
+          if (!markdown) {
+            nextBlocks.push(cloneBlockWithId(parseMarkdownToBlocks('')[0], blockId));
+            return;
+          }
+
+          appendParsedBlocks(markdown, blockId);
+          return;
+        }
+
+        if (child.nodeType === Node.TEXT_NODE) {
+          appendParsedBlocks((child.textContent ?? '').trim());
+          return;
+        }
+
+        if (child instanceof HTMLElement) {
+          if (child.tagName === 'BR') return;
+          if (child.dataset.blockContent === 'true') {
+            appendParsedBlocks(turndown.turndown(child.innerHTML).trim());
+            return;
+          }
+
+          appendParsedBlocks(turndown.turndown(child.outerHTML).trim());
+        }
+      });
+
+      return nextBlocks;
     },
-    [syncBlockFromDom]
+    [turndown]
+  );
+
+  const syncEditorFromRootDom = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return false;
+
+    const nextBlocks = parseBlocksFromEditorRoot(root);
+
+    if (nextBlocks.length === 0) {
+      const fallbackBlock: MarkdownBlock = {
+        id: createEditorBlockId(),
+        type: 'paragraph',
+        text: root.textContent?.trim() ?? '',
+      };
+      updateBlocksAndFocus([fallbackBlock], { blockId: fallbackBlock.id, placement: 'start' });
+      return true;
+    }
+
+    commitBlocks(nextBlocks);
+    return true;
+  }, [commitBlocks, parseBlocksFromEditorRoot, updateBlocksAndFocus]);
+
+  const applyMultiBlockSelectionMutation = useCallback(
+    (insertedText: string | null): boolean => {
+      const root = rootRef.current;
+      if (!root) return false;
+
+      const sourceRange = getSelectionRangeWithinRoot(root);
+      if (!sourceRange || sourceRange.collapsed) return false;
+
+      const selectedBlockIds = getSelectedBlockIdsWithinRoot(root);
+      if (selectedBlockIds.length <= 1) return false;
+
+      const clonedRoot = root.cloneNode(true) as HTMLDivElement;
+      const clonedRange = cloneRangeWithinRoot(root, clonedRoot, sourceRange);
+      if (!clonedRange) return false;
+
+      let focusTarget: PendingFocusTarget | null = null;
+
+      try {
+        clonedRange.deleteContents();
+
+        if (insertedText && insertedText.length > 0) {
+          const textNode = document.createTextNode(insertedText.replace(/\r\n?/g, '\n'));
+          clonedRange.insertNode(textNode);
+          clonedRange.setStartAfter(textNode);
+          clonedRange.collapse(true);
+        }
+
+        const focusBlockId =
+          getBlockIdFromNode(clonedRange.startContainer) ?? selectedBlockIds[0] ?? null;
+
+        if (focusBlockId) {
+          const focusWrapper = Array.from(clonedRoot.querySelectorAll<HTMLElement>('[data-block-id]')).find(
+            (node) => node.dataset.blockId === focusBlockId
+          );
+          const focusContentNode =
+            focusWrapper?.querySelector('[data-block-content="true"]') ?? focusWrapper ?? null;
+          const textOffset =
+            focusContentNode instanceof HTMLElement
+              ? getPointOffsetWithinRoot(
+                  focusContentNode,
+                  clonedRange.startContainer,
+                  clonedRange.startOffset
+                )
+              : null;
+
+          focusTarget = {
+            blockId: focusBlockId,
+            placement: 'start',
+            ...(typeof textOffset === 'number' ? { textOffset } : {}),
+          };
+        }
+      } catch {
+        return false;
+      }
+
+      const nextBlocks = parseBlocksFromEditorRoot(clonedRoot);
+      if (nextBlocks.length === 0) {
+        const fallbackBlock: MarkdownBlock = {
+          id: createEditorBlockId(),
+          type: 'paragraph',
+          text: insertedText?.replace(/\r\n?/g, '\n') ?? '',
+        };
+        updateBlocksAndFocus([fallbackBlock], { blockId: fallbackBlock.id, placement: 'start' });
+        return true;
+      }
+
+      const resolvedFocusTarget =
+        focusTarget && nextBlocks.some((block) => block.id === focusTarget?.blockId)
+          ? focusTarget
+          : {
+              blockId: nextBlocks[0].id,
+              placement: 'start' as const,
+            };
+
+      updateBlocksAndFocus(nextBlocks, resolvedFocusTarget);
+      return true;
+    },
+    [parseBlocksFromEditorRoot, updateBlocksAndFocus]
+  );
+
+  const handleMarkdownPaste = useCallback(
+    (blockId: string, text: string): boolean => {
+      const node = blockRefs.current.get(blockId);
+      const currentBlock = blocksRef.current.find((block) => block.id === blockId);
+      if (!node || !currentBlock || !isTextEditableBlock(currentBlock)) {
+        return false;
+      }
+
+      if (!looksLikeMarkdownPaste(text)) {
+        return false;
+      }
+
+      const offsets = getSelectionOffsetsWithin(node);
+      if (!offsets) {
+        return false;
+      }
+
+      const currentValue = getTextEditableValue(currentBlock);
+      const startOffset = markdownOffsetFromPlainTextOffset(currentValue, offsets.start);
+      const endOffset = markdownOffsetFromPlainTextOffset(currentValue, offsets.end);
+      const before = currentValue.slice(0, startOffset);
+      const after = currentValue.slice(endOffset);
+
+      const parsedBlocks = ensureBlocksNotEmpty(parseMarkdownToBlocks(text)).map((block, index) =>
+        index === 0 ? cloneBlockWithId(block, blockId) : block
+      );
+
+      const replacement = [...parsedBlocks];
+      const prependText = before.trim();
+      const appendText = after.trim();
+
+      if (prependText.length > 0) {
+        const firstBlock = replacement[0];
+        if (isTextEditableBlock(firstBlock)) {
+          replacement[0] = setTextEditableValue(firstBlock, `${before}${getTextEditableValue(firstBlock)}`);
+        } else {
+          replacement.unshift({
+            id: createEditorBlockId(),
+            type: 'paragraph',
+            text: before,
+          });
+        }
+      }
+
+      if (appendText.length > 0) {
+        const lastIndex = replacement.length - 1;
+        const lastBlock = replacement[lastIndex];
+        if (isTextEditableBlock(lastBlock)) {
+          replacement[lastIndex] = setTextEditableValue(lastBlock, `${getTextEditableValue(lastBlock)}${after}`);
+        } else {
+          replacement.push({
+            id: createEditorBlockId(),
+            type: 'paragraph',
+            text: after,
+          });
+        }
+      }
+
+      replaceBlockWithBlocks(blockId, replacement);
+
+      const lastReplacement = replacement[replacement.length - 1];
+      setPendingFocus({
+        blockId: lastReplacement.id,
+        placement: 'end',
+      });
+      requestForcedBlockSync(replacement.map((block) => block.id));
+      return true;
+    },
+    [replaceBlockWithBlocks, requestForcedBlockSync]
   );
 
   const handleTurnInto = useCallback(
     (blockId: string, target: TurnIntoAction) => {
       const block = blocksRef.current.find((item) => item.id === blockId);
       if (!block) return;
+      const node = blockRefs.current.get(blockId);
+      const offsets = node ? getSelectionOffsetsWithin(node) : null;
       const transformed = transformBlockType(block, target);
+      requestForcedBlockSync([blockId]);
       commitBlocks(blocksRef.current.map((item) => (item.id === blockId ? transformed : item)));
       setMenuState(null);
+      setPendingMenuBlockId(null);
+      setPendingFocus(
+        transformed.type === 'divider'
+          ? null
+          : {
+              blockId,
+              placement: 'start',
+              textOffset: offsets?.start ?? 0,
+            }
+      );
+    },
+    [commitBlocks, requestForcedBlockSync]
+  );
+
+  const handleTaskCheckboxToggle = useCallback(
+    (input: HTMLInputElement) => {
+      const blockId = getBlockIdFromNode(input);
+      if (!blockId) return;
+
+      const block = blocksRef.current.find((item) => item.id === blockId);
+      const node = blockRefs.current.get(blockId);
+      if (!block || block.type !== 'task-list' || !node) return;
+
+      const listItem = input.closest('li');
+      if (!(listItem instanceof HTMLElement)) return;
+
+      const items = Array.from(node.querySelectorAll('li'));
+      const itemIndex = items.indexOf(listItem);
+      if (itemIndex < 0 || itemIndex >= block.items.length) return;
+
+      const nextItems = block.items.map((item, index) =>
+        index === itemIndex ? { ...item, checked: input.checked } : item
+      );
+      commitBlocks(
+        blocksRef.current.map((item) =>
+          item.id === blockId ? { ...block, items: nextItems } : item
+        )
+      );
     },
     [commitBlocks]
   );
 
+  const handleDeleteBlock = useCallback(
+    (blockId: string) => {
+      const currentIndex = blocksRef.current.findIndex((item) => item.id === blockId);
+      if (currentIndex < 0) return;
+
+      const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+      const nextBlock =
+        currentIndex < blocksRef.current.length - 1 ? blocksRef.current[currentIndex + 1] : null;
+      const remainingBlocks = blocksRef.current.filter((item) => item.id !== blockId);
+
+      if (remainingBlocks.length === 0) {
+        const fallbackBlock: MarkdownBlock = {
+          id: createEditorBlockId(),
+          type: 'paragraph',
+          text: '',
+        };
+        updateBlocksAndFocus([fallbackBlock], { blockId: fallbackBlock.id, placement: 'start' });
+      } else {
+        updateBlocksAndFocus(remainingBlocks, {
+          blockId: nextBlock?.id ?? previousBlock?.id ?? remainingBlocks[0].id,
+          placement: nextBlock ? 'start' : 'end',
+        });
+      }
+
+      setMenuState(null);
+      setPendingMenuBlockId(null);
+    },
+    [updateBlocksAndFocus]
+  );
+
   const runInlineAction = useCallback(
-    (action: InlineAction, blockId: string) => {
-      const node = blockRefs.current.get(blockId);
-      if (!node) return;
-      node.focus();
+    (action: InlineAction) => {
+      if (!rootRef.current) return;
+      const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
+      if (selectedBlockIds.length === 0) return;
+
+      focusSelectionEditableHost(blockRefs.current.get(selectedBlockIds[0]) ?? null);
 
       switch (action) {
         case 'bold':
@@ -730,6 +1649,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           break;
         }
         case 'code': {
+          if (selectedBlockIds.length > 1) return;
           const selection = window.getSelection();
           if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
           const selected = selection.toString();
@@ -738,7 +1658,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         }
       }
 
-      requestAnimationFrame(() => syncBlockFromDom(blockId));
+      requestAnimationFrame(() => {
+        selectedBlockIds.forEach((id) => syncBlockFromDom(id));
+      });
     },
     [syncBlockFromDom]
   );
@@ -766,16 +1688,19 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       if (!block) return;
 
       const next = createBlockFromCommand(block, option.value);
+      requestForcedBlockSync([slashState.blockId]);
       commitBlocks(blocksRef.current.map((item) => (item.id === slashState.blockId ? next : item)));
       setSlashState(null);
       setMenuState(null);
-
-      requestAnimationFrame(() => {
-        const node = blockRefs.current.get(slashState.blockId);
-        node?.focus();
-      });
+      setPendingFocus(
+        next.type === 'divider'
+          ? null
+          : isListLikeBlock(next)
+            ? { blockId: slashState.blockId, placement: 'start', listItemIndex: 0 }
+            : { blockId: slashState.blockId, placement: 'start', textOffset: 0 }
+      );
     },
-    [commitBlocks, slashState]
+    [commitBlocks, requestForcedBlockSync, slashState]
   );
 
   const handleBlockKeyDown = useCallback(
@@ -820,6 +1745,267 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       const node = blockRefs.current.get(blockId);
 
       if (
+        currentBlock &&
+        node &&
+        isListLikeBlock(currentBlock) &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        const context = getListItemContext(node);
+        if (context) {
+          if (event.key === 'Enter' && !event.shiftKey && context.collapsed) {
+            event.preventDefault();
+
+            const items =
+              currentBlock.type === 'task-list'
+                ? [...currentBlock.items]
+                : [...currentBlock.items];
+
+            if (currentBlock.type === 'task-list') {
+              const currentItem = items[context.itemIndex];
+              if (!currentItem) return;
+
+              if (!currentItem.text.trim()) {
+                const remainingItems = items.filter((_, index) => index !== context.itemIndex);
+                const exitBlock: MarkdownBlock = {
+                  id: createEditorBlockId(),
+                  type: 'paragraph',
+                  text: '',
+                };
+
+                const replacement =
+                  remainingItems.length > 0
+                    ? [{ ...currentBlock, items: remainingItems }, exitBlock]
+                    : [exitBlock];
+
+                const nextBlocks = blocksRef.current.flatMap((item) =>
+                  item.id === blockId ? replacement : [item]
+                );
+                requestForcedBlockSync([blockId]);
+                updateBlocksAndFocus(nextBlocks, { blockId: exitBlock.id, placement: 'start' });
+                return;
+              }
+
+              const sourceOffset = markdownOffsetFromPlainTextOffset(currentItem.text, context.offset);
+              const before = currentItem.text.slice(0, sourceOffset);
+              const after = currentItem.text.slice(sourceOffset);
+              items[context.itemIndex] = { ...currentItem, text: before };
+              items.splice(context.itemIndex + 1, 0, { checked: false, text: after });
+
+              const nextBlocks = blocksRef.current.map((item) =>
+                item.id === blockId ? { ...currentBlock, items } : item
+              );
+              requestForcedBlockSync([blockId]);
+              updateBlocksAndFocus(nextBlocks, {
+                blockId,
+                placement: 'start',
+                listItemIndex: context.itemIndex + 1,
+              });
+              return;
+            }
+
+            const currentItem = items[context.itemIndex];
+            if (typeof currentItem !== 'string') return;
+
+            if (!currentItem.trim()) {
+              const remainingItems = items.filter((_, index) => index !== context.itemIndex);
+              const exitBlock: MarkdownBlock = {
+                id: createEditorBlockId(),
+                type: 'paragraph',
+                text: '',
+              };
+
+              const replacement =
+                remainingItems.length > 0
+                  ? [{ ...currentBlock, items: remainingItems }, exitBlock]
+                  : [exitBlock];
+
+              const nextBlocks = blocksRef.current.flatMap((item) =>
+                item.id === blockId ? replacement : [item]
+              );
+              requestForcedBlockSync([blockId]);
+              updateBlocksAndFocus(nextBlocks, { blockId: exitBlock.id, placement: 'start' });
+              return;
+            }
+
+            const sourceOffset = markdownOffsetFromPlainTextOffset(currentItem, context.offset);
+            const before = currentItem.slice(0, sourceOffset);
+            const after = currentItem.slice(sourceOffset);
+            items[context.itemIndex] = before;
+            items.splice(context.itemIndex + 1, 0, after);
+
+            const nextBlocks = blocksRef.current.map((item) =>
+              item.id === blockId ? { ...currentBlock, items } : item
+            );
+            requestForcedBlockSync([blockId]);
+            updateBlocksAndFocus(nextBlocks, {
+              blockId,
+              placement: 'start',
+              listItemIndex: context.itemIndex + 1,
+            });
+            return;
+          }
+
+          if (event.key === 'Backspace' && context.collapsed && context.offset === 0) {
+            const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+
+            if (currentBlock.type === 'task-list') {
+              const items = [...currentBlock.items];
+              const currentItem = items[context.itemIndex];
+              if (!currentItem) return;
+
+              event.preventDefault();
+
+              if (!currentItem.text.trim()) {
+                const remainingItems = items.filter((_, index) => index !== context.itemIndex);
+                if (remainingItems.length === 0) {
+                  const paragraphBlock: MarkdownBlock = {
+                    id: blockId,
+                    type: 'paragraph',
+                    text: '',
+                  };
+                  const nextBlocks = blocksRef.current.map((item) =>
+                    item.id === blockId ? paragraphBlock : item
+                  );
+                  requestForcedBlockSync([blockId]);
+                  updateBlocksAndFocus(nextBlocks, { blockId, placement: 'start' });
+                  return;
+                }
+
+                const nextBlocks = blocksRef.current.map((item) =>
+                  item.id === blockId ? { ...currentBlock, items: remainingItems } : item
+                );
+                requestForcedBlockSync([blockId]);
+                updateBlocksAndFocus(nextBlocks, {
+                  blockId,
+                  placement: 'end',
+                  listItemIndex: Math.max(0, context.itemIndex - 1),
+                });
+                return;
+              }
+
+              if (context.itemIndex > 0) {
+                const previousListItemNode = node.querySelectorAll('li')[context.itemIndex - 1] as HTMLElement | undefined;
+                const previousItemTextOffset = previousListItemNode?.textContent?.length ?? 0;
+                const previousItem = items[context.itemIndex - 1];
+                items[context.itemIndex - 1] = {
+                  ...previousItem,
+                  text: `${previousItem.text}${currentItem.text}`,
+                };
+                items.splice(context.itemIndex, 1);
+                const nextBlocks = blocksRef.current.map((item) =>
+                  item.id === blockId ? { ...currentBlock, items } : item
+                );
+                requestForcedBlockSync([blockId]);
+                updateBlocksAndFocus(nextBlocks, {
+                  blockId,
+                  placement: 'end',
+                  listItemIndex: context.itemIndex - 1,
+                  listItemTextOffset: previousItemTextOffset,
+                });
+                return;
+              }
+
+              const paragraphBlock: MarkdownBlock = {
+                id: blockId,
+                type: 'paragraph',
+                text: currentItem.text,
+              };
+              const nextBlocks = blocksRef.current.map((item) =>
+                item.id === blockId ? paragraphBlock : item
+              );
+              requestForcedBlockSync([blockId]);
+              updateBlocksAndFocus(nextBlocks, {
+                blockId,
+                placement: 'start',
+                textOffset: 0,
+              });
+              return;
+
+              if (previousBlock) {
+                setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+              }
+              return;
+            }
+
+            const items = [...currentBlock.items];
+            const currentItem = items[context.itemIndex];
+            if (typeof currentItem !== 'string') return;
+
+            event.preventDefault();
+
+            if (!currentItem.trim()) {
+              const remainingItems = items.filter((_, index) => index !== context.itemIndex);
+              if (remainingItems.length === 0) {
+                const paragraphBlock: MarkdownBlock = {
+                  id: blockId,
+                  type: 'paragraph',
+                  text: '',
+                };
+                const nextBlocks = blocksRef.current.map((item) =>
+                  item.id === blockId ? paragraphBlock : item
+                );
+                requestForcedBlockSync([blockId]);
+                updateBlocksAndFocus(nextBlocks, { blockId, placement: 'start' });
+                return;
+              }
+
+              const nextBlocks = blocksRef.current.map((item) =>
+                item.id === blockId ? { ...currentBlock, items: remainingItems } : item
+              );
+              requestForcedBlockSync([blockId]);
+              updateBlocksAndFocus(nextBlocks, {
+                blockId,
+                placement: 'end',
+                listItemIndex: Math.max(0, context.itemIndex - 1),
+              });
+              return;
+            }
+
+            if (context.itemIndex > 0) {
+              const previousListItemNode = node.querySelectorAll('li')[context.itemIndex - 1] as HTMLElement | undefined;
+              const previousItemTextOffset = previousListItemNode?.textContent?.length ?? 0;
+              items[context.itemIndex - 1] = `${items[context.itemIndex - 1]}${currentItem}`;
+              items.splice(context.itemIndex, 1);
+              const nextBlocks = blocksRef.current.map((item) =>
+                item.id === blockId ? { ...currentBlock, items } : item
+              );
+              requestForcedBlockSync([blockId]);
+              updateBlocksAndFocus(nextBlocks, {
+                blockId,
+                placement: 'end',
+                listItemIndex: context.itemIndex - 1,
+                listItemTextOffset: previousItemTextOffset,
+              });
+              return;
+            }
+
+            const paragraphBlock: MarkdownBlock = {
+              id: blockId,
+              type: 'paragraph',
+              text: currentItem,
+            };
+            const nextBlocks = blocksRef.current.map((item) =>
+              item.id === blockId ? paragraphBlock : item
+            );
+            requestForcedBlockSync([blockId]);
+            updateBlocksAndFocus(nextBlocks, {
+              blockId,
+              placement: 'start',
+              textOffset: 0,
+            });
+            return;
+
+            if (previousBlock) {
+              setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+            }
+            return;
+          }
+        }
+      }
+
+      if (
         event.key === 'Enter' &&
         !event.shiftKey &&
         !event.metaKey &&
@@ -835,14 +2021,17 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           event.preventDefault();
 
           const currentValue = getTextEditableValue(currentBlock);
-          const before = currentValue.slice(0, offsets.start);
-          const after = currentValue.slice(offsets.end);
+          const startOffset = markdownOffsetFromPlainTextOffset(currentValue, offsets.start);
+          const endOffset = markdownOffsetFromPlainTextOffset(currentValue, offsets.end);
+          const before = currentValue.slice(0, startOffset);
+          const after = currentValue.slice(endOffset);
           const currentReplacement = setTextEditableValue(currentBlock, before);
           const nextBlock: MarkdownBlock = { id: createEditorBlockId(), type: 'paragraph', text: after };
           const nextBlocks = blocksRef.current.flatMap((item) =>
             item.id === blockId ? [currentReplacement, nextBlock] : [item]
           );
 
+          requestForcedBlockSync([blockId]);
           updateBlocksAndFocus(nextBlocks, { blockId: nextBlock.id, placement: 'start' });
           return;
         }
@@ -859,6 +2048,33 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       ) {
         const offsets = getSelectionOffsetsWithin(node);
         const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+
+        if (offsets && offsets.collapsed && offsets.start === 0 && offsets.end === 0) {
+          const currentValue = getTextEditableValue(currentBlock);
+          const currentPlainText = node.textContent ?? '';
+          const isEffectivelyEmpty = currentValue.trim().length === 0 && currentPlainText.trim().length === 0;
+          const isHeadingMarkerOnly =
+            currentBlock.type === 'paragraph' && isHeadingMarkerOnlyText(currentValue);
+
+          if ((currentBlock.type === 'heading' && isEffectivelyEmpty) || isHeadingMarkerOnly) {
+            event.preventDefault();
+            const paragraphBlock: MarkdownBlock = {
+              id: blockId,
+              type: 'paragraph',
+              text: '',
+            };
+            const nextBlocks = blocksRef.current.map((item) =>
+              item.id === blockId ? paragraphBlock : item
+            );
+            requestForcedBlockSync([blockId]);
+            updateBlocksAndFocus(nextBlocks, {
+              blockId,
+              placement: 'start',
+              textOffset: 0,
+            });
+            return;
+          }
+        }
 
         if (offsets && offsets.collapsed && offsets.start === 0 && offsets.end === 0 && previousBlock) {
           event.preventDefault();
@@ -881,9 +2097,10 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             currentBlock.type !== 'code-block' &&
             currentBlock.type !== 'raw-markdown'
           ) {
+            const previousValue = getTextEditableValue(previousBlock);
             const mergedPrevious = setTextEditableValue(
               previousBlock,
-              `${getTextEditableValue(previousBlock)}${currentValue}`
+              `${previousValue}${currentValue}`
             );
             const nextBlocks = blocksRef.current.flatMap((item) => {
               if (item.id === previousBlock.id) return [mergedPrevious];
@@ -891,7 +2108,11 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
               return [item];
             });
 
-            updateBlocksAndFocus(nextBlocks, { blockId: previousBlock.id, placement: 'end' });
+            updateBlocksAndFocus(nextBlocks, {
+              blockId: previousBlock.id,
+              placement: 'end',
+              textOffset: previousValue.length,
+            });
             return;
           }
 
@@ -905,35 +2126,33 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
       if (event.key.toLowerCase() === 'b') {
         event.preventDefault();
-        runInlineAction('bold', blockId);
+        runInlineAction('bold');
       } else if (event.key.toLowerCase() === 'i') {
         event.preventDefault();
-        runInlineAction('italic', blockId);
+        runInlineAction('italic');
       } else if (event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        runInlineAction('link', blockId);
+        runInlineAction('link');
       } else if (event.key.toLowerCase() === 's' && event.shiftKey) {
         event.preventDefault();
-        runInlineAction('strikethrough', blockId);
+        runInlineAction('strikethrough');
       }
     },
-    [applySlashCommand, runInlineAction, slashState, updateBlocksAndFocus]
+    [applySlashCommand, requestForcedBlockSync, runInlineAction, slashState, updateBlocksAndFocus]
   );
 
   const updateInlineBubbleFromSelection = useCallback((): void => {
-    const selection = document.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !rootRef.current) {
-      setInlineBubble(null);
-      return;
-    }
+      const selection = document.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !rootRef.current) {
+        setInlineBubble(null);
+        return;
+      }
 
-    const anchorBlockId = getBlockIdFromNode(selection.anchorNode);
-    const focusBlockId = getBlockIdFromNode(selection.focusNode);
-
-    if (!anchorBlockId || anchorBlockId !== focusBlockId) {
-      setInlineBubble(null);
-      return;
-    }
+      const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
+      if (selectedBlockIds.length === 0) {
+        setInlineBubble(null);
+        return;
+      }
 
     const range = selection.getRangeAt(0);
     if (!rootRef.current.contains(range.commonAncestorContainer)) {
@@ -947,16 +2166,21 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       return;
     }
 
-    setInlineBubble({
-      blockId: anchorBlockId,
-      top: rect.top - 46,
-      left: rect.left + rect.width / 2,
-    });
+      setInlineBubble({
+        top: rect.top - 46,
+        left: rect.left + rect.width / 2,
+      });
   }, []);
 
   useEffect(() => {
     const handleSelectionChange = (): void => {
+      updateActiveEditingBlockFromSelection();
       if (selectionInProgressRef.current) {
+        setInlineBubble(null);
+        return;
+      }
+
+      if (!inlineBubbleMouseSelectionRef.current) {
         setInlineBubble(null);
         return;
       }
@@ -971,6 +2195,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       }
 
       selectionInProgressRef.current = true;
+      inlineBubbleMouseSelectionRef.current = true;
       setInlineBubble(null);
     };
 
@@ -988,7 +2213,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       document.removeEventListener('mouseup', handleMouseUp, true);
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
-  }, [updateInlineBubbleFromSelection]);
+  }, [updateActiveEditingBlockFromSelection, updateInlineBubbleFromSelection]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent): void => {
@@ -1037,6 +2262,129 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         position: 'relative',
         minHeight: 360,
         padding: '10px 12px 54px',
+        outline: 'none',
+      }}
+      contentEditable
+      suppressContentEditableWarning
+      spellCheck
+      onFocusCapture={() => updateActiveEditingBlockFromSelection()}
+      onBlurCapture={() => {
+        requestAnimationFrame(() => updateActiveEditingBlockFromSelection());
+      }}
+      onBeforeInput={(event) => {
+        if (!rootRef.current) return;
+        const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
+        const shouldSyncWholeEditor = selectedBlockIds.length > 1;
+        shouldSyncRootFromNextInputRef.current = shouldSyncWholeEditor;
+        if (!shouldSyncWholeEditor) return;
+
+        const nativeEvent = event.nativeEvent as InputEvent | undefined;
+        const inputType = nativeEvent?.inputType ?? '';
+        const isDeletion = inputType.startsWith('delete');
+        const isTextReplacement =
+          inputType === 'insertText' ||
+          inputType === 'insertCompositionText' ||
+          inputType === 'insertFromComposition' ||
+          inputType === 'insertReplacementText';
+
+        if (!isDeletion && !isTextReplacement) {
+          return;
+        }
+
+        const insertedText = isDeletion ? null : nativeEvent?.data ?? '';
+        if (!applyMultiBlockSelectionMutation(insertedText)) {
+          return;
+        }
+
+        event.preventDefault();
+        shouldSyncRootFromNextInputRef.current = false;
+        setActiveEditingBlockId(null);
+      }}
+      onInput={(event) => {
+        const shouldSyncWholeEditor = shouldSyncRootFromNextInputRef.current;
+        shouldSyncRootFromNextInputRef.current = false;
+        const target = event.target as Node | null;
+        const blockId = getBlockIdFromNode(target);
+        if (shouldSyncWholeEditor || !blockId) {
+          syncEditorFromRootDom();
+          setActiveEditingBlockId(null);
+          return;
+        }
+
+        setActiveEditingBlockId(blockId);
+        syncBlockFromDom(blockId);
+        const node = blockRefs.current.get(blockId);
+        if (!node) return;
+        const plainText = (node.textContent ?? '').trim();
+        handleMaybeTriggerSlash(blockId, plainText, node.getBoundingClientRect());
+      }}
+      onKeyDown={(event) => {
+        inlineBubbleMouseSelectionRef.current = false;
+        setInlineBubble(null);
+        if (
+          rootRef.current &&
+          (event.key === 'Backspace' || event.key === 'Delete') &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey
+        ) {
+          const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
+          if (selectedBlockIds.length > 1 && applyMultiBlockSelectionMutation(null)) {
+            event.preventDefault();
+            setActiveEditingBlockId(null);
+            return;
+          }
+        }
+
+        const selection = window.getSelection();
+        const blockId =
+          getBlockIdFromNode(selection?.anchorNode ?? null) ||
+          getBlockIdFromNode(event.target as Node | null);
+        if (!blockId) return;
+        handleBlockKeyDown(event, blockId);
+      }}
+      onClick={(event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return;
+        handleTaskCheckboxToggle(target);
+      }}
+      onPaste={(event) => {
+        const text = event.clipboardData?.getData('text/plain');
+        if (!text) return;
+        const selectedBlockIds = rootRef.current
+          ? getSelectedBlockIdsWithinRoot(rootRef.current)
+          : [];
+        const shouldSyncWholeEditor = selectedBlockIds.length > 1;
+
+        const blockId =
+          getBlockIdFromNode(window.getSelection()?.anchorNode ?? null) ||
+          getBlockIdFromNode(event.target as Node | null);
+
+        event.preventDefault();
+        if (!shouldSyncWholeEditor && blockId && handleMarkdownPaste(blockId, text)) {
+          return;
+        }
+
+        if (shouldSyncWholeEditor && applyMultiBlockSelectionMutation(text)) {
+          setActiveEditingBlockId(null);
+          return;
+        }
+
+        insertPlainTextAtSelection(text);
+        if (shouldSyncWholeEditor) {
+          requestAnimationFrame(() => {
+            syncEditorFromRootDom();
+          });
+          return;
+        }
+
+        if (blockId) {
+          requestAnimationFrame(() => {
+            const node = blockRefs.current.get(blockId);
+            if (!node || !isNodeConnectedToDocument(node)) return;
+            syncBlockFromDom(blockId);
+          });
+        }
       }}
     >
       {blocks.map((block) => (
@@ -1045,6 +2393,8 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           block={block}
           placeholder={placeholder}
           showPlaceholder={blocks.length === 1}
+          isEditing={activeEditingBlockId === block.id}
+          shouldForceSync={forceSyncVersion >= 0 && forceSyncBlockIdsRef.current.has(block.id)}
           handleVisible={
             hoveredBlockId === block.id ||
             menuState?.blockId === block.id ||
@@ -1053,6 +2403,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           handleHighlighted={menuState?.blockId === block.id || pendingMenuBlockId === block.id}
           isActive={menuState?.blockId === block.id || pendingMenuBlockId === block.id}
           onHandleMouseDown={setPendingMenuBlockId}
+          onForcedSyncComplete={handleForcedSyncComplete}
           onHoverChange={setHoveredBlockId}
           registerRef={(blockId, node) => {
             if (node) {
@@ -1064,15 +2415,15 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           onHandleClick={(blockId, rect) => {
             openMenuForBlock(blockId, rect);
           }}
-          onInputHtml={handleBlockHtmlInput}
-          onMaybeTriggerSlash={handleMaybeTriggerSlash}
-          onKeyDown={handleBlockKeyDown}
         />
       ))}
 
       {menuState && (
         <div
           data-md-floating
+          contentEditable={false}
+          className={menuScroll.scrollbarClassName}
+          onScroll={menuScroll.handleScroll}
           style={{
             position: 'fixed',
             top: menuState.top,
@@ -1087,7 +2438,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             overflowY: 'auto',
             borderRadius: 12,
             background: 'var(--c-surface)',
-            border: '1px solid var(--c-border)',
+            border: '1px solid color-mix(in srgb, var(--c-border) 52%, transparent)',
             boxShadow: '0 16px 36px var(--c-shadow-sm)',
             opacity: menuVisible ? 1 : 0,
             transformOrigin: 'right center',
@@ -1128,12 +2479,44 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
               <div style={{ fontSize: 11, color: 'var(--c-fg-muted)', marginTop: 2 }}>{option.description}</div>
             </button>
           ))}
+          <div
+            style={{
+              height: 1,
+              margin: '6px 8px',
+              background: 'var(--c-border-subtle)',
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => handleDeleteBlock(menuState.blockId)}
+            style={{
+              width: '100%',
+              border: 'none',
+              borderRadius: 9,
+              background: 'transparent',
+              color: 'var(--c-danger)',
+              textAlign: 'left',
+              padding: '10px 10px',
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+            onMouseEnter={(event) => {
+              event.currentTarget.style.background = 'color-mix(in srgb, var(--c-danger) 8%, transparent)';
+            }}
+            onMouseLeave={(event) => {
+              event.currentTarget.style.background = 'transparent';
+            }}
+          >
+            Delete block
+          </button>
         </div>
       )}
 
       {inlineBubble && (
         <div
           data-md-floating
+          contentEditable={false}
           style={{
             position: 'fixed',
             top: inlineBubble.top,
@@ -1155,7 +2538,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
               key={action.value}
               type="button"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => runInlineAction(action.value, inlineBubble.blockId)}
+              onClick={() => runInlineAction(action.value)}
               style={{
                 border: 'none',
                 background: 'transparent',
@@ -1178,6 +2561,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       {slashState && slashOptions.length > 0 && (
         <div
           data-md-floating
+          contentEditable={false}
           style={{
             position: 'fixed',
             top: slashState.top,

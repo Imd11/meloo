@@ -27,6 +27,40 @@ import '../styles/markdown.css';
 const escapeHtml = (str: string) =>
   str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+const FILE_URL_ALLOWED_REGEXP = /^(?:(?:https?|mailto|tel|file|data):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+const ABSOLUTE_LOCAL_PATH_REGEXP =
+  /^(?:\/Users\/|\/Volumes\/|\/private\/|\/home\/|\/mnt\/|[A-Za-z]:[\\/])/;
+
+const toFileUrl = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith('file://')) return trimmed;
+
+  const normalizedPath = /^[A-Za-z]:[\\/]/.test(trimmed)
+    ? `/${trimmed.replace(/\\/g, '/')}`
+    : trimmed;
+
+  return `file://${encodeURI(normalizedPath).replace(/#/g, '%23').replace(/\?/g, '%3F')}`;
+};
+
+const normalizeRenderableAssetUrl = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) return trimmed;
+  return ABSOLUTE_LOCAL_PATH_REGEXP.test(trimmed) ? toFileUrl(trimmed) : trimmed;
+};
+
+const normalizeLocalAssetUrlsInHtml = (html: string): string => {
+  if (typeof DOMParser === 'undefined') return html;
+
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  doc.querySelectorAll('img[src]').forEach((image) => {
+    const source = image.getAttribute('src');
+    if (!source) return;
+    image.setAttribute('src', normalizeRenderableAssetUrl(source));
+  });
+
+  return doc.body.innerHTML;
+};
+
 marked.use({
   gfm: true,
   breaks: false,
@@ -56,6 +90,8 @@ marked.use({
 
 const SANITIZE_OPTS = {
   USE_PROFILES: { html: true, svg: true, svgFilters: true, mathMl: true },
+  ADD_ATTR: ['style'],
+  ALLOWED_URI_REGEXP: FILE_URL_ALLOWED_REGEXP,
 };
 
 function normalizeMarkdown(md: string): string {
@@ -67,10 +103,21 @@ function normalizeMarkdown(md: string): string {
     .replace(/!\[([^\]]*)\][ \t]*\n[ \t]*\(([^)\n]+)\)/g, '![$1]($2)');
 }
 
+function makeTaskCheckboxesInteractive(html: string): string {
+  return html.replace(/<input([^>]*type="checkbox"[^>]*)>/g, (_match, attrs: string) => {
+    const normalizedAttrs = attrs
+      .replace(/\sdisabled(?:="[^"]*")?/gi, '')
+      .replace(/\scontenteditable="[^"]*"/gi, '')
+      .replace(/\sdata-task-checkbox="[^"]*"/gi, '');
+    return `<input${normalizedAttrs} data-task-checkbox="true" contenteditable="false">`;
+  });
+}
+
 function markdownToHtml(md: string): string {
   try {
     const html = marked.parse(normalizeMarkdown(md)) as string;
-    return DOMPurify.sanitize(html, SANITIZE_OPTS);
+    const normalizedHtml = normalizeLocalAssetUrlsInHtml(html);
+    return makeTaskCheckboxesInteractive(DOMPurify.sanitize(normalizedHtml, SANITIZE_OPTS));
   } catch {
     return '';
   }

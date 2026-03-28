@@ -113,6 +113,8 @@ const isTableStart = (lines: string[], index: number): boolean => {
 };
 
 const isHtmlLikeBlock = (line: string): boolean => /^\s*<([a-zA-Z][\w-]*)(\s|>|\/>)/.test(line);
+export const isStandaloneImageHtml = (value: string): boolean =>
+  /^\s*<img\b[\s\S]*\/?>\s*$/i.test(value.trim());
 
 export const serializeBlockToMarkdown = (block: MarkdownBlock): string => {
   switch (block.type) {
@@ -200,7 +202,7 @@ export const parseMarkdownToBlocks = (markdown: string): MarkdownBlock[] => {
       continue;
     }
 
-    if (isTableStart(lines, index) || isHtmlLikeBlock(line)) {
+    if (isTableStart(lines, index) || (isHtmlLikeBlock(line) && !isStandaloneImageHtml(line))) {
       const rawLines: string[] = [line];
       index += 1;
       while (index < lines.length && lines[index].trim() !== '') {
@@ -284,7 +286,7 @@ export const parseMarkdownToBlocks = (markdown: string): MarkdownBlock[] => {
       !isBulletLine(lines[index]) &&
       !isNumberedLine(lines[index]) &&
       !isTableStart(lines, index) &&
-      !isHtmlLikeBlock(lines[index])
+      !(isHtmlLikeBlock(lines[index]) && !isStandaloneImageHtml(lines[index]))
     ) {
       paragraphLines.push(lines[index]);
       index += 1;

@@ -20,11 +20,20 @@ export interface ToolStepRecord {
 }
 
 export interface TaskSnapshot {
+  kind?:
+    | 'write_todos'
+    | 'thinking'
+    | 'tool_call'
+    | 'tool_result'
+    | 'approval'
+    | 'text';
   text?: string;
   reasoning?: string;
   todos?: TodoItem[];
   toolSteps?: ToolStepRecord[];
+  toolStep?: ToolStepRecord;
   approvalRequests?: AgentApprovalRequest[];
+  approvalRequest?: AgentApprovalRequest;
 }
 
 export interface ChatMessage {
@@ -32,9 +41,6 @@ export interface ChatMessage {
   text: string;
   agentTaskId?: string;
   reasoning?: string;
-  reasoningLabel?: string;
-  intro?: string;
-  resultSummary?: string;
   suggestedQuestions?: string[];
   todos?: TodoItem[];
   toolSteps?: ToolStepRecord[];

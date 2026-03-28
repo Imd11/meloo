@@ -30,6 +30,7 @@ export interface MascotToolExecutionResult {
 
 export interface MascotGraphUpdate {
   agentTaskId?: string;
+  reasoning?: string;
   text?: string;
   todos?: TodoItem[];
   toolSteps?: ToolStepRecord[];
@@ -150,10 +151,16 @@ export const runMascotAgentGraph = async (
         plan.reply || ''
       );
 
+      if (plan.thinkingSummary) {
+        await deps.onUpdate?.({
+          agentTaskId: taskRecord?.id,
+          reasoning: plan.thinkingSummary,
+        });
+      }
+
       await deps.onUpdate?.({
         agentTaskId: taskRecord?.id,
         todos,
-        toolSteps: [],
       });
 
       return {
@@ -173,7 +180,7 @@ export const runMascotAgentGraph = async (
     .addNode(EXECUTE_STEP_NODE, async (state: MascotGraphState) => {
       const step = state.queuedSteps[state.currentStepIndex];
       const todos = [...state.todos];
-      const toolSteps = [...state.toolSteps];
+      let toolSteps = [...state.toolSteps];
       const resultLines = [...state.resultLines];
       const executedSteps = [...state.executedSteps];
       const approvalRequests = [...state.approvalRequests];
@@ -193,7 +200,7 @@ export const runMascotAgentGraph = async (
         input: JSON.stringify(step.args, null, 2),
         status: 'running',
       };
-      toolSteps.push(runningStep);
+      toolSteps = [...toolSteps, runningStep];
 
       if (taskRecord) {
         taskRecord = {
@@ -210,8 +217,10 @@ export const runMascotAgentGraph = async (
       await deps.onUpdate?.({
         agentTaskId: taskRecord?.id,
         todos,
+      });
+      await deps.onUpdate?.({
+        agentTaskId: taskRecord?.id,
         toolSteps,
-        approvalRequests,
       });
 
       const result = await deps.executeTool(step.toolName, step.args);
@@ -224,11 +233,12 @@ export const runMascotAgentGraph = async (
         );
       }
 
-      toolSteps[toolSteps.length - 1] = {
+      const completedStep: ToolStepRecord = {
         ...runningStep,
         output: result.output,
         status: result.status,
       };
+      toolSteps = [...toolSteps.slice(0, -1), completedStep];
       todos[state.currentStepIndex] = {
         ...todos[state.currentStepIndex],
         status:
@@ -277,9 +287,17 @@ export const runMascotAgentGraph = async (
 
       await deps.onUpdate?.({
         agentTaskId: taskRecord?.id,
-        todos,
         toolSteps,
-        approvalRequests,
+      });
+      if (approvalRequests.length > 0) {
+        await deps.onUpdate?.({
+          agentTaskId: taskRecord?.id,
+          approvalRequests,
+        });
+      }
+      await deps.onUpdate?.({
+        agentTaskId: taskRecord?.id,
+        todos,
       });
 
       return {
@@ -347,8 +365,6 @@ export const runMascotAgentGraph = async (
           await deps.onUpdate?.({
             agentTaskId: taskRecord?.id,
             todos,
-            toolSteps: state.toolSteps,
-            approvalRequests: state.approvalRequests,
           });
 
           return {
@@ -377,11 +393,24 @@ export const runMascotAgentGraph = async (
 
       await deps.onUpdate?.({
         agentTaskId: state.taskRecord?.id,
-        text: state.text,
-        todos: state.todos,
         toolSteps: state.toolSteps,
-        approvalRequests: state.approvalRequests,
       });
+      if (state.approvalRequests.length > 0) {
+        await deps.onUpdate?.({
+          agentTaskId: state.taskRecord?.id,
+          approvalRequests: state.approvalRequests,
+        });
+      }
+      await deps.onUpdate?.({
+        agentTaskId: state.taskRecord?.id,
+        todos: state.todos,
+      });
+      if (state.text) {
+        await deps.onUpdate?.({
+          agentTaskId: state.taskRecord?.id,
+          text: state.text,
+        });
+      }
 
       return {};
     })

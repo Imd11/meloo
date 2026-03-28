@@ -1,9 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import type { FileEntry, PermissionState } from '../hooks/useFileTree';
+import { useAutoHideScrollbar } from '../hooks/useAutoHideScrollbar';
 
 interface FileTreeProps {
   dirHandle: FileSystemDirectoryHandle | null;
   files: FileEntry[];
+  folders: string[];
   activeFile: FileEntry | null;
   permState: PermissionState;
   isLoading: boolean;
@@ -11,7 +13,8 @@ interface FileTreeProps {
   onBind: () => void;
   onUnbind: () => void;
   onOpenFile: (entry: FileEntry) => void;
-  onCreateFile: (name: string) => Promise<boolean> | boolean;
+  onCreateFile: (name: string, parentPath?: string) => Promise<boolean> | boolean;
+  onCreateFolder: (name: string, parentPath?: string) => Promise<string | null> | string | null;
   onDeleteFile: (entry: FileEntry) => void;
   onRenameFile: (entry: FileEntry, newName: string) => void;
   onRequestPermission: () => void;
@@ -20,19 +23,134 @@ interface FileTreeProps {
 interface FileItemProps {
   entry: FileEntry;
   isActive: boolean;
+  depth: number;
   onOpen: () => void;
   onDelete: () => void;
   onRename: (newName: string) => void;
 }
 
-const FileItem: React.FC<FileItemProps> = ({ entry, isActive, onOpen, onDelete, onRename }) => {
+interface FolderNode {
+  kind: 'folder';
+  name: string;
+  path: string;
+  children: TreeNode[];
+}
+
+interface FileNode {
+  kind: 'file';
+  path: string;
+  entry: FileEntry;
+}
+
+type TreeNode = FolderNode | FileNode;
+
+const selectedRowBackground = 'color-mix(in srgb, var(--c-elevated) 84%, var(--c-surface) 16%)';
+const selectedRowHoverBackground = 'color-mix(in srgb, var(--c-elevated) 88%, var(--c-surface) 12%)';
+
+const buildTree = (files: FileEntry[], folders: string[]): TreeNode[] => {
+  const root: FolderNode = { kind: 'folder', name: '', path: '', children: [] };
+  const ensureFolder = (path: string) => {
+    const segments = path.split('/').filter(Boolean);
+    let current = root;
+
+    segments.forEach((segment, index) => {
+      const folderPath = segments.slice(0, index + 1).join('/');
+      let next = current.children.find(
+        (child): child is FolderNode => child.kind === 'folder' && child.path === folderPath
+      );
+
+      if (!next) {
+        next = {
+          kind: 'folder',
+          name: segment,
+          path: folderPath,
+          children: [],
+        };
+        current.children.push(next);
+      }
+
+      current = next;
+    });
+  };
+
+  folders.forEach(ensureFolder);
+
+  files.forEach((entry) => {
+    const segments = entry.name.split('/').filter(Boolean);
+    let current = root;
+
+    segments.forEach((segment, index) => {
+      const path = segments.slice(0, index + 1).join('/');
+      const isLeaf = index === segments.length - 1;
+
+      if (isLeaf) {
+        current.children.push({
+          kind: 'file',
+          path,
+          entry,
+        });
+        return;
+      }
+
+      let next = current.children.find(
+        (child): child is FolderNode => child.kind === 'folder' && child.path === path
+      );
+
+      if (!next) {
+        next = {
+          kind: 'folder',
+          name: segment,
+          path,
+          children: [],
+        };
+        current.children.push(next);
+      }
+
+      current = next;
+    });
+  });
+
+  const sortNodes = (nodes: TreeNode[]): TreeNode[] =>
+    [...nodes]
+      .sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+        const aName = a.kind === 'folder' ? a.name : a.entry.baseName;
+        const bName = b.kind === 'folder' ? b.name : b.entry.baseName;
+        return aName.localeCompare(bName);
+      })
+      .map((node) =>
+        node.kind === 'folder'
+          ? { ...node, children: sortNodes(node.children) }
+          : node
+      );
+
+  return sortNodes(root.children);
+};
+
+const collectFolderPaths = (nodes: TreeNode[]): string[] =>
+  nodes.flatMap((node) =>
+    node.kind === 'folder' ? [node.path, ...collectFolderPaths(node.children)] : []
+  );
+
+const collectAncestorFolderPaths = (filePath: string): string[] => {
+  const parts = filePath.split('/').filter(Boolean);
+  const ancestors: string[] = [];
+
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    ancestors.push(parts.slice(0, index + 1).join('/'));
+  }
+
+  return ancestors;
+};
+
+const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onDelete, onRename }) => {
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const fileName = entry.name.replace(/\.md$/, '');
-  const displayName = entry.parsedTitle?.trim() || fileName;
+  const fileName = entry.baseName;
+  const displayName = fileName;
 
   useEffect(() => {
     if (isRenaming && renameInputRef.current) {
@@ -110,19 +228,20 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, onOpen, onDelete, 
     <div
       onClick={onOpen}
       className="ft-item-row"
+      data-selected={isActive ? 'true' : 'false'}
       style={{
         display: 'flex', alignItems: 'center', gap: 6,
         padding: '6px 10px', cursor: 'pointer',
         borderRadius: 8, margin: '1px 4px',
-        borderLeft: isActive ? '2px solid var(--c-accent)' : '2px solid transparent',
-        background: isActive ? 'var(--c-elevated)' : 'transparent',
-        transition: 'background .1s',
+        paddingLeft: 10 + depth * 16,
+        background: isActive ? selectedRowBackground : 'transparent',
+        transition: 'background .12s ease',
         position: 'relative',
       }}
     >
       {/* file icon */}
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-        style={{ flexShrink: 0, color: isActive ? 'var(--c-accent)' : 'var(--c-fg-subtle)' }}>
+        style={{ flexShrink: 0, color: isActive ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)' }}>
         <path d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2z"/>
         <polyline points="9 2 9 6 13 6"/>
       </svg>
@@ -131,8 +250,8 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, onOpen, onDelete, 
         title={displayName}
         style={{
           flex: 1, fontSize: 12.5, lineHeight: '1.4',
-          color: isActive ? 'var(--c-accent)' : 'var(--c-fg)',
-          fontWeight: isActive ? 500 : 400,
+          color: 'var(--c-fg)',
+          fontWeight: isActive ? 600 : 400,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}
       >
@@ -188,11 +307,125 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, onOpen, onDelete, 
   );
 };
 
+interface FolderItemProps {
+  name: string;
+  path: string;
+  depth: number;
+  expanded: boolean;
+  isSelected: boolean;
+  onToggle: () => void;
+  onSelect: () => void;
+}
+
+const FolderItem: React.FC<FolderItemProps> = ({
+  name,
+  path,
+  depth,
+  expanded,
+  isSelected,
+  onToggle,
+  onSelect,
+}) => (
+  <div
+    className="ft-item-row"
+    data-selected={isSelected ? 'true' : 'false'}
+    style={{
+      width: 'calc(100% - 8px)',
+      margin: '1px 4px',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 4,
+      padding: '0 4px',
+      borderRadius: 8,
+      background: isSelected ? selectedRowBackground : 'transparent',
+      transition: 'background .12s ease',
+    }}
+    title={path}
+  >
+    <button
+      type="button"
+      onClick={onToggle}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: 20,
+        height: 28,
+        flexShrink: 0,
+        border: 'none',
+        background: 'transparent',
+        cursor: 'pointer',
+        color: 'var(--c-fg-subtle)',
+      }}
+      aria-label={expanded ? '折叠文件夹' : '展开文件夹'}
+    >
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{
+          transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
+          transition: 'transform .12s ease',
+        }}
+      >
+        <path d="m9 18 6-6-6-6" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      onClick={onSelect}
+      style={{
+        flex: 1,
+        minWidth: 0,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '6px 10px 6px 0',
+        paddingLeft: depth * 16,
+        border: 'none',
+        background: 'transparent',
+        color: 'var(--c-fg)',
+        textAlign: 'left',
+        cursor: 'pointer',
+      }}
+    >
+      <svg width="13" height="13" viewBox="0 0 20 20" fill="var(--c-accent)" style={{ flexShrink: 0 }}>
+        <path d="M2 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/>
+      </svg>
+      <span
+        style={{
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          fontSize: 12.5,
+          color: 'var(--c-fg)',
+        }}
+      >
+        {name}
+      </span>
+    </button>
+  </div>
+);
+
 // ── Icon helpers ──────────────────────────────────────────────────────────
 
 const PlusIcon = () => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
     <line x1="8" y1="2" x2="8" y2="14"/><line x1="2" y1="8" x2="14" y2="8"/>
+  </svg>
+);
+
+const NewFolderIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M1.75 4.75A1.75 1.75 0 0 1 3.5 3h2.3l1.2 1.3h5a1.75 1.75 0 0 1 1.75 1.75v5.45A1.75 1.75 0 0 1 12 13.25H3.5A1.75 1.75 0 0 1 1.75 11.5z" />
+    <path d="M8 6.25v4.5" />
+    <path d="M5.75 8.5h4.5" />
   </svg>
 );
 
@@ -205,20 +438,24 @@ const UnlinkIcon = () => (
 // ── Main component ─────────────────────────────────────────────────────────
 
 export const FileTree: React.FC<FileTreeProps> = ({
-  dirHandle, files, activeFile, permState,
+  dirHandle, files, folders, activeFile, permState,
   isLoading, error,
-  onBind, onUnbind, onOpenFile, onCreateFile, onDeleteFile, onRenameFile, onRequestPermission,
+  onBind, onUnbind, onOpenFile, onCreateFile, onCreateFolder, onDeleteFile, onRenameFile, onRequestPermission,
 }) => {
-  const [isCreating, setIsCreating] = useState(false);
-  const [newFileName, setNewFileName] = useState('');
-  const [isCreatingFile, setIsCreatingFile] = useState(false);
+  const fileListScroll = useAutoHideScrollbar();
+  const [createMode, setCreateMode] = useState<'file' | 'folder' | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [isCreatingItem, setIsCreatingItem] = useState(false);
   const [createFeedback, setCreateFeedback] = useState<string | null>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
   const createFeedbackTimerRef = useRef<number | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [selectedFolderPath, setSelectedFolderPath] = useState('');
+  const tree = buildTree(files, folders);
 
   useEffect(() => {
-    if (isCreating && createInputRef.current) createInputRef.current.focus();
-  }, [isCreating]);
+    if (createMode && createInputRef.current) createInputRef.current.focus();
+  }, [createMode]);
 
   useEffect(() => {
     return () => {
@@ -227,6 +464,46 @@ export const FileTree: React.FC<FileTreeProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    const allFolderPaths = collectFolderPaths(tree);
+    setExpandedFolders((prev) => {
+      const validFolderPaths = new Set(allFolderPaths);
+      const next = new Set(
+        [...prev].filter((path) => validFolderPaths.has(path))
+      );
+
+      const activeAncestors = activeFile ? collectAncestorFolderPaths(activeFile.name) : [];
+      activeAncestors.forEach((path) => {
+        if (validFolderPaths.has(path)) {
+          next.add(path);
+        }
+      });
+
+      if (next.size !== prev.size) {
+        return next;
+      }
+
+      for (const path of next) {
+        if (!prev.has(path)) {
+          return next;
+        }
+      }
+
+      return prev;
+    });
+  }, [activeFile, tree]);
+
+  useEffect(() => {
+    const validFolders = new Set(folders);
+    const nextSelected =
+      selectedFolderPath && validFolders.has(selectedFolderPath)
+        ? selectedFolderPath
+        : activeFile?.parentPath ?? '';
+    if (nextSelected !== selectedFolderPath) {
+      setSelectedFolderPath(nextSelected);
+    }
+  }, [activeFile, folders, selectedFolderPath]);
 
   const resetCreateFeedback = (message: string) => {
     setCreateFeedback(message);
@@ -240,23 +517,81 @@ export const FileTree: React.FC<FileTreeProps> = ({
   };
 
   const commitCreate = async () => {
-    const name = newFileName.trim();
-    if (!name || isCreatingFile) return;
+    const name = createName.trim();
+    if (!name || !createMode || isCreatingItem) return;
 
-    setIsCreatingFile(true);
-    const ok = await onCreateFile(name);
-    setIsCreatingFile(false);
+    setIsCreatingItem(true);
+    if (createMode === 'file') {
+      const ok = await onCreateFile(name, selectedFolderPath);
+      setIsCreatingItem(false);
+      if (!ok) return;
+      setCreateMode(null);
+      setCreateName('');
+      resetCreateFeedback(`已创建 ${name.endsWith('.md') ? name : `${name}.md`}`);
+      return;
+    }
 
-    if (!ok) return;
-
-    setIsCreating(false);
-    setNewFileName('');
-    resetCreateFeedback(`已创建 ${name.endsWith('.md') ? name : `${name}.md`}`);
+    const folderPath = await onCreateFolder(name, selectedFolderPath);
+    setIsCreatingItem(false);
+    if (!folderPath) return;
+    setCreateMode(null);
+    setCreateName('');
+    setSelectedFolderPath(folderPath);
+    setExpandedFolders((prev) => new Set(prev).add(folderPath));
+    resetCreateFeedback(`已创建文件夹 ${name}`);
   };
 
   const isBound = dirHandle !== null && permState === 'granted';
   const needsPermission = dirHandle !== null && permState === 'prompt';
   const folderName = dirHandle?.name ?? '';
+  const currentFolderPath = selectedFolderPath || activeFile?.parentPath || '';
+  const currentFolderLabel = currentFolderPath ? currentFolderPath.split('/').pop() ?? currentFolderPath : '根目录';
+  const renderTreeNodes = (nodes: TreeNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => {
+      if (node.kind === 'folder') {
+        const expanded = expandedFolders.has(node.path);
+        return (
+          <React.Fragment key={node.path}>
+            <FolderItem
+              name={node.name}
+              path={node.path}
+              depth={depth}
+              expanded={expanded}
+              isSelected={selectedFolderPath === node.path}
+              onToggle={() =>
+                setExpandedFolders((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(node.path)) {
+                    next.delete(node.path);
+                  } else {
+                    next.add(node.path);
+                  }
+                  return next;
+                })
+              }
+              onSelect={() => {
+                setSelectedFolderPath(node.path);
+                setExpandedFolders((prev) => new Set(prev).add(node.path));
+              }}
+            />
+            {expanded ? renderTreeNodes(node.children, depth + 1) : null}
+          </React.Fragment>
+        );
+      }
+
+      const entry = node.entry;
+      return (
+        <FileItem
+          key={entry.name}
+          entry={entry}
+          depth={depth}
+          isActive={activeFile?.name === entry.name}
+          onOpen={() => onOpenFile(entry)}
+          onDelete={() => onDeleteFile(entry)}
+          onRename={(newName) => onRenameFile(entry, newName)}
+        />
+      );
+    });
 
   return (
     <>
@@ -264,7 +599,12 @@ export const FileTree: React.FC<FileTreeProps> = ({
         .ft-item-row .ft-menu-btn { opacity: 0; }
         .ft-item-row:hover .ft-menu-btn { opacity: 1; }
         .ft-item-row:not([data-active]) { }
-        .ft-item-row:hover { background: var(--c-elevated) !important; }
+        .ft-item-row:hover {
+          background: var(--c-elevated) !important;
+        }
+        .ft-item-row[data-selected="true"]:hover {
+          background: ${selectedRowHoverBackground} !important;
+        }
       `}</style>
 
       {/* Card wrapper — matches the style of other panels */}
@@ -302,7 +642,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               <button
                 onClick={() => {
                   setCreateFeedback(null);
-                  setIsCreating(true);
+                  setCreateMode('file');
                 }}
                 title="新建文件"
                 style={{
@@ -321,6 +661,29 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 }}
               >
                 <PlusIcon />
+              </button>
+              <button
+                onClick={() => {
+                  setCreateFeedback(null);
+                  setCreateMode('folder');
+                }}
+                title="新建文件夹"
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  width: 26, height: 26, borderRadius: 7,
+                  background: 'none', border: 'none', cursor: 'pointer',
+                  color: 'var(--c-fg-muted)', transition: 'background .1s, color .1s',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'var(--c-elevated)';
+                  e.currentTarget.style.color = 'var(--c-accent)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'none';
+                  e.currentTarget.style.color = 'var(--c-fg-muted)';
+                }}
+              >
+                <NewFolderIcon />
               </button>
               <button
                 onClick={onUnbind}
@@ -347,7 +710,11 @@ export const FileTree: React.FC<FileTreeProps> = ({
         </div>
 
         {/* ── Card body ───────────────────────────────────────────────── */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '6px 0', scrollbarGutter: 'stable' }}>
+        <div
+          className={fileListScroll.scrollbarClassName}
+          onScroll={fileListScroll.handleScroll}
+          style={{ flex: 1, overflowY: 'auto', padding: '6px 0', scrollbarGutter: 'stable' }}
+        >
           {error && (
             <div style={{
               margin: '4px 10px', padding: '8px 10px',
@@ -376,9 +743,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
               </div>
               <div>
                 <p style={{ margin: '0 0 4px', fontSize: 13, fontWeight: 600, color: 'var(--c-fg)' }}>绑定本地文件夹</p>
-                <p style={{ margin: 0, fontSize: 12, color: 'var(--c-fg-muted)', lineHeight: 1.6 }}>
-                  选择含 .md 文件的目录<br/>即可实现双向同步
-                </p>
               </div>
               <button
                 onClick={onBind}
@@ -443,7 +807,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
           {isBound && (
             <>
               {/* New file input */}
-              {isCreating && (
+              {createMode && (
                 <div style={{ padding: '4px 10px 6px' }}>
                   <div
                     style={{
@@ -453,18 +817,21 @@ export const FileTree: React.FC<FileTreeProps> = ({
                       border: '1px solid var(--c-border)',
                     }}
                   >
+                    <div style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--c-fg-subtle)' }}>
+                      当前目录：{currentFolderLabel}
+                    </div>
                     <input
                       ref={createInputRef}
-                      value={newFileName}
-                      onChange={(e) => setNewFileName(e.target.value)}
+                      value={createName}
+                      onChange={(e) => setCreateName(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') void commitCreate();
                         if (e.key === 'Escape') {
-                          setIsCreating(false);
-                          setNewFileName('');
+                          setCreateMode(null);
+                          setCreateName('');
                         }
                       }}
-                      placeholder="文件名（无需 .md）"
+                      placeholder={createMode === 'file' ? '文件名（无需 .md）' : '文件夹名'}
                       style={{
                         width: '100%', fontSize: 12, padding: '7px 10px',
                         border: '1px solid var(--c-accent)',
@@ -489,8 +856,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setIsCreating(false);
-                            setNewFileName('');
+                            setCreateMode(null);
+                            setCreateName('');
                           }}
                           style={{
                             padding: '5px 10px',
@@ -506,20 +873,20 @@ export const FileTree: React.FC<FileTreeProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={!newFileName.trim() || isCreatingFile}
+                          disabled={!createName.trim() || isCreatingItem}
                           onClick={() => void commitCreate()}
                           style={{
                             padding: '5px 10px',
                             fontSize: 11.5,
                             color: '#fff',
-                            background: isCreatingFile ? 'var(--c-fg-subtle)' : 'var(--c-accent)',
+                            background: isCreatingItem ? 'var(--c-fg-subtle)' : 'var(--c-accent)',
                             border: 'none',
                             borderRadius: 7,
-                            cursor: !newFileName.trim() || isCreatingFile ? 'default' : 'pointer',
-                            opacity: !newFileName.trim() ? 0.6 : 1,
+                            cursor: !createName.trim() || isCreatingItem ? 'default' : 'pointer',
+                            opacity: !createName.trim() ? 0.6 : 1,
                           }}
                         >
-                          {isCreatingFile ? '创建中...' : '创建'}
+                          {isCreatingItem ? '创建中...' : createMode === 'file' ? '创建文件' : '创建文件夹'}
                         </button>
                       </div>
                     </div>
@@ -527,7 +894,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 </div>
               )}
 
-              {createFeedback && !isCreating && (
+              {createFeedback && !createMode && (
                 <div
                   style={{
                     margin: '0 10px 6px',
@@ -548,24 +915,15 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 </p>
               )}
 
-              {!isLoading && files.length === 0 && !isCreating && (
+              {!isLoading && files.length === 0 && folders.length === 0 && !createMode && (
                 <div style={{ padding: '24px 20px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--c-fg-subtle)', lineHeight: 1.6 }}>
-                    文件夹中暂无 .md 文件
+                    文件夹中暂无内容
                   </p>
                 </div>
               )}
 
-              {files.map((entry) => (
-                <FileItem
-                  key={entry.name}
-                  entry={entry}
-                  isActive={activeFile?.name === entry.name}
-                  onOpen={() => onOpenFile(entry)}
-                  onDelete={() => onDeleteFile(entry)}
-                  onRename={(newName) => onRenameFile(entry, newName)}
-                />
-              ))}
+              {renderTreeNodes(tree)}
             </>
           )}
         </div>
@@ -581,14 +939,32 @@ export const FileTree: React.FC<FileTreeProps> = ({
             <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="var(--c-fg-subtle)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M2 6a2 2 0 012-2h3l2 2h5a2 2 0 012 2v5a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/>
             </svg>
-            <span style={{
-              fontSize: 11, color: 'var(--c-fg-subtle)',
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              fontFamily: 'monospace',
-            }}
-              title={folderName}
+            <button
+              type="button"
+              onClick={() => setSelectedFolderPath('')}
+              style={{
+                padding: 0,
+                border: 'none',
+                background: 'transparent',
+                color: currentFolderPath ? 'var(--c-link)' : 'var(--c-fg)',
+                cursor: currentFolderPath ? 'pointer' : 'default',
+                fontSize: 11,
+                fontFamily: 'monospace',
+              }}
+              title="切换到根目录"
             >
               ~/{folderName}
+            </button>
+            <span style={{ fontSize: 11, color: 'var(--c-fg-subtle)', fontFamily: 'monospace' }}>/</span>
+            <span
+              style={{
+                fontSize: 11, color: 'var(--c-fg-subtle)',
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                fontFamily: 'monospace',
+              }}
+              title={currentFolderPath || '根目录'}
+            >
+              {currentFolderPath || '根目录'}
             </span>
           </div>
         )}
