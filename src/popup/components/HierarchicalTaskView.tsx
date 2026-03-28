@@ -168,14 +168,16 @@ const buildEventTimeline = (messages: ChatMessage[], isStreaming: boolean): Time
       }
     }
 
-    const activeTodo = todos.find((todo) => todo.status === 'waiting_approval') || todos.find((todo) => todo.status === 'in_progress');
+    const activeTodo =
+      todos.find((todo) => todo.status === 'in_progress') ||
+      todos.find((todo) => todo.status === 'waiting_approval');
     if (activeTodo) {
       const activeKey = normalizeTodoKey(scope, activeTodo);
       currentTodoKey = activeKey;
       inFinalAnswer = false;
       const activeNode = ensureTodoNode(activeKey, activeTodo.title);
       activeNode.title = activeTodo.title;
-      activeNode.status = activeTodo.status;
+      activeNode.status = activeTodo.status === 'waiting_approval' ? 'completed' : activeTodo.status;
       return;
     }
 
@@ -529,7 +531,7 @@ export const HierarchicalTaskView: React.FC<HierarchicalTaskViewProps> = ({
 
         const taskStatus =
           group.status === 'waiting_approval'
-            ? 'in_progress'
+            ? 'completed'
             : group.status === 'completed'
               ? 'completed'
               : group.status === 'failed'

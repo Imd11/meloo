@@ -22,7 +22,9 @@ export const TodoBlock: React.FC<TodoBlockProps> = ({ todos, toolSteps = [] }) =
     return groups;
   }, [todos, toolSteps]);
 
-  const completedCount = todos.filter((todo) => todo.status === 'completed').length;
+  const completedCount = todos.filter(
+    (todo) => todo.status === 'completed' || todo.status === 'waiting_approval'
+  ).length;
 
   if (!todos.length) return null;
 
@@ -38,7 +40,8 @@ export const TodoBlock: React.FC<TodoBlockProps> = ({ todos, toolSteps = [] }) =
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         {todos.map((todo, index) => {
           const tools = groupedTools.get(todo.id) ?? [];
-          const expanded = expandedIds.includes(todo.id) || todo.status === 'in_progress' || todo.status === 'failed';
+          const expanded =
+            expandedIds.includes(todo.id) || todo.status === 'in_progress' || todo.status === 'failed';
 
           return (
             <TaskCard

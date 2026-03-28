@@ -9,7 +9,6 @@ interface TabSwitcherProps {
 const TABS: { type: ContentType; label: string }[] = [
   { type: 'post', label: '动态' },
   { type: 'article', label: '文章' },
-  { type: 'podcast', label: '播客' },
 ];
 
 export const TabSwitcher: React.FC<TabSwitcherProps> = ({ value, onChange }) => (

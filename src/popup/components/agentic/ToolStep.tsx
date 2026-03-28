@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BotIcon,
+  CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileTextIcon,
@@ -67,6 +68,7 @@ export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, sta
   const config = getToolConfig(toolName);
   const displayInput = useMemo(() => safeParseConfig(input, toolName), [input, toolName]);
   const displayStatus = status;
+  const isAiComplete = displayStatus === 'complete' || displayStatus === 'waiting_approval';
 
   return (
     <div style={{ fontFamily: 'inherit', padding: '2px 0' }}>
@@ -93,7 +95,13 @@ export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, sta
         }}
       >
         <span style={{ color: '#71717A', display: 'inline-flex', alignItems: 'center' }}>
-          {displayStatus === 'running' ? <LoaderIcon size={14} /> : config.icon}
+          {displayStatus === 'running' ? (
+            <LoaderIcon size={14} />
+          ) : isAiComplete ? (
+            <CheckCircleIcon size={14} />
+          ) : (
+            config.icon
+          )}
         </span>
 
         <span

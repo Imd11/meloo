@@ -21,7 +21,7 @@ interface TaskCardProps {
 const STATUS_META: Record<TodoStatus, { icon: React.ReactNode; color: string }> = {
   pending: { icon: <CircleIcon />, color: '#D4D4D8' },
   in_progress: { icon: <LoaderIcon />, color: '#3B82F6' },
-  waiting_approval: { icon: <LoaderIcon />, color: '#3B82F6' },
+  waiting_approval: { icon: <CheckCircleIcon />, color: '#A1A1AA' },
   completed: { icon: <CheckCircleIcon />, color: '#A1A1AA' },
   failed: { icon: <XCircleIcon />, color: '#EF4444' },
 };
@@ -35,6 +35,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   isLast = false,
 }) => {
   const meta = STATUS_META[status];
+  const visuallyCompleted = status === 'completed' || status === 'waiting_approval';
 
   return (
     <div style={{ position: 'relative', fontFamily: 'inherit' }}>
@@ -110,10 +111,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               fontSize: 14,
               fontWeight: 500,
               letterSpacing: '-0.012em',
-              color: status === 'completed' ? '#71717A' : '#18181B',
-              textDecoration: status === 'completed' ? 'line-through' : 'none',
+              color: visuallyCompleted ? '#71717A' : '#18181B',
+              textDecoration: visuallyCompleted ? 'line-through' : 'none',
               textDecorationColor: '#D4D4D8',
-              textDecorationThickness: status === 'completed' ? '1px' : undefined,
+              textDecorationThickness: visuallyCompleted ? '1px' : undefined,
             }}
           >
             {title}

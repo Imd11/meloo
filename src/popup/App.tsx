@@ -156,6 +156,8 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
 // ── App ───────────────────────────────────────────────────────────────────
 
 const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/meloo-icon-48.png');
+const normalizeContentType = (type: ContentType): ContentType =>
+  type === 'podcast' ? 'article' : type;
 
 export const App: React.FC = () => {
   const [contentType, setContentType] = useState<ContentType>('post');
@@ -254,7 +256,9 @@ export const App: React.FC = () => {
     enabled: activeFile === null,
   });
   useDraftRestore({
-    setContentType,
+    setContentType: (nextType) => {
+      setContentType(normalizeContentType(nextType));
+    },
     setTitle,
     setContent,
     setCoverImageDataUrl,
@@ -835,7 +839,7 @@ export const App: React.FC = () => {
           }
         },
         onSetContentType: (nextType) => {
-          setContentType(nextType);
+          setContentType(normalizeContentType(nextType));
         },
         onSelectPlatforms: setSelectedPlatforms,
         onToggleAutoPublish: setAutoPublish,
