@@ -14,14 +14,14 @@ export const wechatPostConfig: PlatformConfig = {
   contentTypes: ['post'],
   selectors: {
     titleInput: 'input#title, textarea#title, input[placeholder*="标题"], textarea[placeholder*="标题"], div[contenteditable="true"][data-placeholder*="标题"], div[contenteditable="true"][placeholder*="标题"], div[contenteditable="true"][aria-label*="标题"]',
-    contentArea: 'body[contenteditable="true"], div#ueditor_0[contenteditable="true"], div[contenteditable="true"][data-placeholder*="描述"], div[contenteditable="true"][placeholder*="描述"], div[contenteditable="true"][data-placeholder*="内容"], div[contenteditable="true"][placeholder*="内容"], div[role="textbox"][contenteditable="true"], textarea[placeholder*="描述"], textarea[placeholder*="内容"]',
+    contentArea: 'div.ProseMirror[contenteditable="true"], body[contenteditable="true"], div#ueditor_0[contenteditable="true"], div[contenteditable="true"][data-placeholder*="描述"], div[contenteditable="true"][placeholder*="描述"], div[contenteditable="true"][data-placeholder*="内容"], div[contenteditable="true"][placeholder*="内容"], div[role="textbox"][contenteditable="true"], textarea[placeholder*="描述"], textarea[placeholder*="内容"]',
     submitButton: 'a#js_send',
     imageUpload: 'input[type="file"][accept*="image"]',
     loginIndicator: 'div[class*="weui-desktop-account"]',
   },
   limits: { textLength: 50000 },
   steps: ['uploadImages', 'fillTitle', 'fillContent', 'submit'],
-  waitCondition: { selector: 'input[placeholder*="标题"], textarea[placeholder*="标题"], body[contenteditable="true"], div#ueditor_0, textarea[placeholder*="描述"]', timeoutMs: 15000 },
+  waitCondition: { selector: 'textarea#title, input[placeholder*="标题"], textarea[placeholder*="标题"], div.ProseMirror[contenteditable="true"], body[contenteditable="true"], div#ueditor_0, textarea[placeholder*="描述"]', timeoutMs: 15000 },
   execution: {
     mode: 'dom',
     preserveReusableTab: true,

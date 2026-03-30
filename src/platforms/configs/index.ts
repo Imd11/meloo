@@ -33,9 +33,7 @@ export { mediumConfig } from './medium';
 export { naverBlogConfig } from './naver-blog';
 export { brunchStoryConfig } from './brunch-story';
 export { noteConfig } from './note';
-export { jianshuConfig } from './jianshu';
 export { csdnConfig } from './csdn';
-export { penguinConfig } from './penguin';
 export { sohuConfig } from './sohu';
 export { sspaiConfig } from './sspai';
 export { wordpressConfig } from './wordpress';
@@ -73,9 +71,7 @@ import { mediumConfig } from './medium';
 import { naverBlogConfig } from './naver-blog';
 import { brunchStoryConfig } from './brunch-story';
 import { noteConfig } from './note';
-import { jianshuConfig } from './jianshu';
 import { csdnConfig } from './csdn';
-import { penguinConfig } from './penguin';
 import { sohuConfig } from './sohu';
 import { sspaiConfig } from './sspai';
 import { wordpressConfig } from './wordpress';
@@ -114,9 +110,7 @@ export const allPlatformConfigs: PlatformConfig[] = [
   naverBlogConfig,
   brunchStoryConfig,
   noteConfig,
-  jianshuConfig,
   csdnConfig,
-  penguinConfig,
   sohuConfig,
   sspaiConfig,
   wordpressConfig,

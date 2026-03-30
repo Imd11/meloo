@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
+import { HIDDEN_PLATFORM_IDS } from './hooks/usePlatforms';
 import { Mascot } from './components/Mascot';
 import { ContentEditor } from './components/ContentEditor';
 import { ArticleImporter } from './components/ArticleImporter';
@@ -180,7 +181,7 @@ const normalizeLegacyPlatformIds = (
           if (splitVariants) return splitVariants[normalizedContentType];
           return knownIds.has(platformId) ? platformId : null;
         })
-        .filter((platformId): platformId is string => Boolean(platformId)),
+        .filter((platformId): platformId is string => Boolean(platformId) && !HIDDEN_PLATFORM_IDS.has(platformId)),
     ),
   );
 };
@@ -196,9 +197,10 @@ const normalizeLegacyTargets = (
     Object.entries(selectedTargets).flatMap(([platformId, target]) => {
       const splitVariants = SPLIT_PLATFORM_VARIANTS[platformId];
       if (splitVariants) {
-        return [[splitVariants[normalizedContentType], target] as const];
+        const nextId = splitVariants[normalizedContentType];
+        return HIDDEN_PLATFORM_IDS.has(nextId) ? [] : [[nextId, target] as const];
       }
-      if (knownIds.has(platformId)) {
+      if (knownIds.has(platformId) && !HIDDEN_PLATFORM_IDS.has(platformId)) {
         return [[platformId, target] as const];
       }
       return [];

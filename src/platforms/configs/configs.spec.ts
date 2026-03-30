@@ -3,7 +3,7 @@ import { allPlatformConfigs } from './index';
 
 describe('platform configs', () => {
   it('has all expected platforms registered', () => {
-    expect(allPlatformConfigs).toHaveLength(38);
+    expect(allPlatformConfigs).toHaveLength(36);
   });
 
   it('all configs have unique ids', () => {

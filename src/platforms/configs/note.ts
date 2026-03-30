@@ -3,7 +3,7 @@ import type { PlatformConfig } from '@/shared/types';
 export const noteConfig: PlatformConfig = {
   id: 'note',
   name: 'note',
-  icon: 'note.png',
+  icon: 'note.svg',
   publishUrl: 'https://note.com/notes/new',
   cookieDomain: '.note.com',
   contentTypes: ['article'],

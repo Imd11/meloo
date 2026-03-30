@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { PlatformConfig } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
+import { fetchBrunchStoryProfile, fetchNaverBlogProfile } from '../profileFetchers';
 
 export type LoginStatus = 'connected' | 'disconnected' | 'checking';
 
@@ -40,14 +41,23 @@ const AUTH_COOKIES: Record<string, readonly string[]> = {
   note: ['note_session_v5'],
   'juejin-article': ['sessionid'],
   medium: ['uid'],               // Medium
-  jianshu: ['remember_user_token'],
   csdn: ['UserToken'],           // CSDN
   'toutiao-article': ['sso_uid_tt'],
-  penguin: ['uin'],              // 企鹅号（QQ 平台）
   sohu: ['SUP'],                 // 搜狐号
   'weibo-article': ['SUB'],      // 微博文章（同 weibo 域）
   sspai: ['jwt-token'],          // 少数派
   wordpress: ['wordpress_logged_in'], // WordPress.com
+};
+
+const CUSTOM_LOGIN_CHECKERS: Partial<Record<string, () => Promise<boolean>>> = {
+  'brunch-story': async () => {
+    const profile = await fetchBrunchStoryProfile();
+    return !!profile?.username;
+  },
+  'naver-blog': async () => {
+    const profile = await fetchNaverBlogProfile();
+    return !!profile?.username;
+  },
 };
 
 /**
@@ -57,6 +67,9 @@ const AUTH_COOKIES: Record<string, readonly string[]> = {
  */
 const checkPlatformLogin = async (config: PlatformConfig): Promise<boolean> => {
   try {
+    const customChecker = CUSTOM_LOGIN_CHECKERS[config.id];
+    if (customChecker) return await customChecker();
+
     const authCookieNames = AUTH_COOKIES[config.id];
     if (!authCookieNames || authCookieNames.length === 0) {
       // No known auth cookies — cannot determine login status

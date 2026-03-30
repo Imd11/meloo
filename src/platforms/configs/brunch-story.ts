@@ -3,7 +3,7 @@ import type { PlatformConfig } from '@/shared/types';
 export const brunchStoryConfig: PlatformConfig = {
   id: 'brunch-story',
   name: 'Brunch Story',
-  icon: 'medium.png',
+  icon: 'brunch-story.svg',
   publishUrl: 'https://brunch.co.kr/write',
   cookieDomain: '.brunch.co.kr',
   contentTypes: ['article'],

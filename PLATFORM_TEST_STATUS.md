@@ -8,6 +8,8 @@ Last updated: manual testing log from current debugging session.
 - X/Twitter
 - 即刻
 - 微头条
+- 百家号动态
+- 掘金沸点
 - LinkedIn
 - Substack Note
 - Threads
@@ -15,15 +17,13 @@ Last updated: manual testing log from current debugging session.
 - 小黑盒
 - B站动态
 - Reddit
+- 豆瓣
 
 ## Dynamic: Still Failing / Not Stable
 
 - Facebook
 - Instagram
-- 百家号动态
 - 微信公众号(图文)
-- 小红书
-- 豆瓣
 - 知识星球
 
 ## Removed From Product
@@ -46,10 +46,10 @@ Last updated: manual testing log from current debugging session.
 - 人人都是产品经理
 - 什么值得买
 - 网易号
+- 简书
+- 企鹅号
 
 ## Blocked / Deferred
-
-- Naver Blog
 
 ## Article / Long-form Verified
 
@@ -65,29 +65,28 @@ Last updated: manual testing log from current debugging session.
 - Medium
 - 少数派
 - CSDN
+- 小红书长文
 - Brunch Story
+- Naver Blog
 
 ## Article / Long-form Still Failing Or Untested
 
 - 百家号
 - B站专栏
 - WordPress
-- 简书
-- 企鹅号
-- Naver Blog
 
 ## Notes
 
-- `百家号动态` current symptom: text only, no image.
-- `微信公众号(图文)` current symptom: opens editor page, but neither title nor body fills.
-- `小红书` current symptom: no visible action.
-- `豆瓣` current symptom: no visible action.
+- `百家号动态` status: user verified success on current build.
+- `微信公众号(图文)` current symptom: title/body now fill, but main image upload still not working.
+- `小红书长文` status: user verified success on current build.
+- `豆瓣` status: user verified success on current build; duplicate insertion issue resolved.
 - `Reddit` status: user verified success on current build.
+- `掘金沸点` status: user verified success on current build.
 - `知识星球（文章）` status: user verified success on current build.
 - `知识星球（动态）` status: not re-verified in this pass.
 - `百家号 / B站专栏 / WordPress` status: current article-tab chronic failures (`顽疾`); multiple repair attempts shipped in this session, but user still reproduced failure.
-- `简书 / 企鹅号` status: article flow not finished / not fully verified in this pass.
 - `Facebook` current symptom: text + image not yet working.
 - `Instagram` current symptom: text + image not yet working.
-- `Naver Blog` deferred: account registration/setup issue blocked testing.
+- `Naver Blog` status: user verified success on current build.
 - `Brunch Story` status: user verified success on current build.

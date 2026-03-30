@@ -3,7 +3,7 @@ import type { PlatformConfig } from '@/shared/types';
 export const naverBlogConfig: PlatformConfig = {
   id: 'naver-blog',
   name: 'Naver Blog',
-  icon: 'medium.png',
+  icon: 'naver-blog.svg',
   publishUrl: 'https://blog.naver.com/',
   cookieDomain: '.naver.com',
   contentTypes: ['article'],

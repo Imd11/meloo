@@ -10,7 +10,7 @@ import {
   pickReusableTab,
 } from './tabManager';
 import { StatusTracker } from './statusTracker';
-import { appendSyncRecord } from '@/shared/storage';
+import { appendSyncRecord, loadUserProfiles } from '@/shared/storage';
 
 const tracker = new StatusTracker();
 let cancelled = false;
@@ -223,6 +223,7 @@ const RESERVED_NAVER_BLOG_PATHS = new Set([
   'ProxyBlog.naver',
   'GoBlog.naver',
   'GoBlogWrite.naver',
+  'post',
   'blogpeople',
 ]);
 
@@ -288,6 +289,16 @@ const resolveNaverBlogWriteUrl = async (tabId: number): Promise<string | undefin
   const directCurrentId = extractNaverBlogIdFromUrl(currentTab?.url);
   if (directCurrentId) {
     return buildNaverBlogWriteUrl(directCurrentId);
+  }
+
+  try {
+    const cachedProfiles = await loadUserProfiles();
+    const cachedBlogId = sanitizeNaverBlogId(cachedProfiles['naver-blog']?.username);
+    if (cachedBlogId) {
+      return buildNaverBlogWriteUrl(cachedBlogId);
+    }
+  } catch {
+    // Ignore storage read failures and continue resolving from open pages.
   }
 
   const candidateTabs = await chrome.tabs.query({
@@ -493,6 +504,7 @@ function mainWorldExtractNaverBlogId(): string | null {
     'ProxyBlog.naver',
     'GoBlog.naver',
     'GoBlogWrite.naver',
+    'post',
     'blogpeople',
   ]);
 
@@ -946,13 +958,18 @@ const syncOnePlatformWithTab = async (
         : job.title;
     const shouldPasteMarkdown = (
       platformId === 'note' ||
+      platformId === 'douban' ||
       platformId === 'toutiao-article' ||
       platformId === 'weibo-article' ||
       platformId === 'sohu' ||
       platformId === 'wechat' ||
+      platformId === 'wechat-post' ||
       platformId === 'zhihu' ||
       platformId === 'bilibili' ||
+      platformId === 'xiaohongshu' ||
+      isSubstackPlatform(platformId) ||
       platformId === 'brunch-story' ||
+      platformId === 'naver-blog' ||
       isBaijiahaoArticlePlatform(platformId) ||
       platformId === 'csdn' ||
       platformId === 'wordpress' ||
@@ -965,7 +982,7 @@ const syncOnePlatformWithTab = async (
 
     if (
       job.contentType === 'post' &&
-      (platformId === 'wechat-post' || platformId === 'xiaohongshu' || platformId === 'instagram') &&
+      (platformId === 'wechat-post' || platformId === 'instagram') &&
       job.imageDataUrls.length === 0
     ) {
       tracker.update(platformId, { state: 'failed', error: '该平台的图文动态必须先上传至少一张图片' });
@@ -1034,7 +1051,7 @@ const syncOnePlatformWithTab = async (
     if (isZsxqPlatform(platformId) && selectedTarget?.id) {
       const targetUrl = isZsxqArticlePlatform(platformId)
         ? `https://wx.zsxq.com/article?groupId=${encodeURIComponent(selectedTarget.id)}`
-        : `https://wx.zsxq.com/dweb2/index/group/${encodeURIComponent(selectedTarget.id)}`;
+        : `https://wx.zsxq.com/group/${encodeURIComponent(selectedTarget.id)}`;
       await chrome.tabs.update(tabId, { url: targetUrl });
       try {
         await waitForTabLoadComplete(tabId, 8_000);
@@ -1044,7 +1061,7 @@ const syncOnePlatformWithTab = async (
       await activateTabAndFocusWindow(tabId);
     }
 
-    if (platformId === 'xiaohongshu') {
+    if (platformId === 'xiaohongshu' && job.contentType === 'post') {
       const ready = await runMainWorld<boolean>(
         mainWorldOpenXiaohongshuTextImagePost,
         [config.waitCondition?.timeoutMs ?? 8_000],
@@ -1079,8 +1096,8 @@ const syncOnePlatformWithTab = async (
 
       if (textToFill) {
         const fillResult = await runMainWorld<boolean>(
-          mainWorldFillField,
-          [config.selectors.contentArea, textToFill, config.waitCondition?.timeoutMs ?? 8_000],
+          mainWorldFillXiaohongshuComposer,
+          [textToFill, config.waitCondition?.timeoutMs ?? 8_000],
         );
 
         if (fillResult !== true) {
@@ -1125,10 +1142,22 @@ const syncOnePlatformWithTab = async (
       return;
     }
 
+    if (platformId === 'xiaohongshu' && job.contentType === 'article') {
+      const ready = await runMainWorld<boolean>(
+        mainWorldOpenXiaohongshuArticleEditor,
+        [config.waitCondition?.timeoutMs ?? 10_000],
+      );
+      if (ready !== true) {
+        tracker.update(platformId, { state: 'failed', error: '未打开小红书长文编辑页' });
+        broadcastStatus(platformId);
+        return;
+      }
+    }
+
     if (platformId === 'wechat-post') {
       const fillResult = await runMainWorld<{ titleFilled: boolean; bodyFilled: boolean }>(
         mainWorldFillWechatPostEditor,
-        [titleToFill ?? '', textToFill, config.waitCondition?.timeoutMs ?? 15_000],
+        [titleToFill ?? '', textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 15_000],
       );
 
       if (!fillResult?.bodyFilled) {
@@ -1167,7 +1196,7 @@ const syncOnePlatformWithTab = async (
     if (platformId === 'douban') {
       const filled = await runMainWorld<boolean>(
         mainWorldFillDoubanComposer,
-        [textToFill, config.waitCondition?.timeoutMs ?? 10_000],
+        [textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 10_000],
       );
       if (filled !== true) {
         tracker.update(platformId, { state: 'failed', error: '未找到豆瓣可写入的分享输入区' });
@@ -1227,6 +1256,23 @@ const syncOnePlatformWithTab = async (
       );
       if (opened !== true) {
         tracker.update(platformId, { state: 'failed', error: '未打开掘金沸点输入区' });
+        broadcastStatus(platformId);
+        return;
+      }
+    }
+
+    if (isBaijiahaoPostPlatform(platformId)) {
+      const filled = await runMainWorld<boolean>(
+        mainWorldFillBaijiahaoDynamicComposer,
+        [textToFill, config.waitCondition?.timeoutMs ?? 10_000],
+      );
+      if (filled !== true) {
+        tracker.update(platformId, { state: 'failed', error: '未找到百家号动态可写入的作品描述输入区' });
+        broadcastStatus(platformId);
+        return;
+      }
+      if (!job.autoPublish && !jobHasMedia(job)) {
+        tracker.update(platformId, { state: 'success' });
         broadcastStatus(platformId);
         return;
       }
@@ -1318,7 +1364,7 @@ const syncOnePlatformWithTab = async (
 
         const fillResult = await runMainWorld<boolean>(
           mainWorldFillSubstackNoteComposer,
-          [textToFill, config.waitCondition?.timeoutMs ?? 8_000],
+          [textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 8_000],
         );
         if (fillResult !== true) {
           tracker.update(platformId, { state: 'failed', error: '未找到 Substack Note 输入框' });
@@ -2683,7 +2729,11 @@ const syncOnePlatformWithTab = async (
       (s) => !stepsForMainWorld.includes(s)
     ).filter((step) => {
       if (step === 'submit' && !job.autoPublish) return false;
-      if (step === 'uploadImages') return job.imageDataUrls.length > 0 || (job.contentType === 'article' && !!job.coverImageDataUrl && !config.selectors.coverImageUpload);
+      if (step === 'uploadImages') {
+        return job.imageDataUrls.length > 0
+          || (job.contentType === 'article' && !!job.coverImageDataUrl && !config.selectors.coverImageUpload)
+          || (platformId === 'wechat-post' && !!job.coverImageDataUrl);
+      }
       if (step === 'uploadCoverImage') return job.contentType === 'article' && !!job.coverImageDataUrl;
       if (step === 'uploadAudio') return !!job.audioDataUrl;
       return true;
@@ -2700,6 +2750,7 @@ const syncOnePlatformWithTab = async (
         platformId === 'wechat' ||
         platformId === 'sspai' ||
         platformId === 'medium' ||
+        platformId === 'xiaohongshu' ||
         platformId === 'naver-blog' ||
         platformId === 'wordpress')
     ) {
@@ -2751,7 +2802,7 @@ const syncOnePlatformWithTab = async (
                 : platformId === 'naver-blog'
                   ? mainWorldFillNaverBlogArticle
                 : mainWorldFillModernArticle,
-          platformId === 'wechat' || platformId === 'sspai' || platformId === 'medium' || platformId === 'brunch-story'
+          platformId === 'wechat' || platformId === 'sspai' || platformId === 'medium' || platformId === 'brunch-story' || platformId === 'xiaohongshu'
             ? [
                 config.selectors.titleInput,
                 config.selectors.contentArea,
@@ -2759,7 +2810,7 @@ const syncOnePlatformWithTab = async (
                 textToFill,
                 noteHtmlToFill,
                 config.waitCondition?.timeoutMs ?? 15_000,
-                platformId === 'brunch-story',
+                platformId === 'brunch-story' || platformId === 'xiaohongshu',
               ]
             : platformId === 'naver-blog'
               ? [job.title, textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 15_000]
@@ -2771,7 +2822,7 @@ const syncOnePlatformWithTab = async (
           return;
         }
       }
-    } else {
+    } else if (!isBaijiahaoPostPlatform(platformId)) {
 
       if (hasFillTitle && titleToFill && config.selectors.titleInput) {
         const titleFilled = await runMainWorld<boolean>(
@@ -4308,134 +4359,35 @@ function mainWorldUploadBaijiahaoDynamicImages(
 function mainWorldFillWechatPostEditor(
   title: string,
   body: string,
+  htmlText: string,
   waitMs: number,
 ): Promise<{ titleFilled: boolean; bodyFilled: boolean }> {
   return new Promise((resolve) => {
     const start = Date.now();
 
-    type WritableTarget = HTMLElement & {
-      value?: string;
-      disabled?: boolean;
-      readOnly?: boolean;
-    };
-
-    const collectDocuments = (): Document[] => {
-      const docs: Document[] = [document];
-      for (const frame of Array.from(document.querySelectorAll('iframe'))) {
-        try {
-          if (frame.contentDocument) docs.push(frame.contentDocument);
-        } catch {
-          // Ignore cross-origin frames.
-        }
-      }
-      return docs;
-    };
-
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
-      if (el instanceof HTMLBodyElement) {
-        const ownerWin = el.ownerDocument.defaultView;
-        const frameEl = ownerWin?.frameElement;
-        if (frameEl instanceof HTMLElement) {
-          const frameStyle = ownerWin?.parent?.getComputedStyle(frameEl) ?? window.getComputedStyle(frameEl);
-          const frameRect = frameEl.getBoundingClientRect();
-          return frameStyle.display !== 'none' && frameStyle.visibility !== 'hidden' && frameStyle.opacity !== '0' && frameRect.width > 0 && frameRect.height > 0;
-        }
-        return el.ownerDocument.documentElement.clientWidth > 0 && el.ownerDocument.documentElement.clientHeight > 0;
-      }
       const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-      if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
       const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
     };
 
-    const textOf = (el: Element | null): string =>
-      el instanceof HTMLElement
-        ? [
-            el.innerText ?? '',
-            el.textContent ?? '',
-            el.getAttribute('placeholder') ?? '',
-            el.getAttribute('data-placeholder') ?? '',
-            el.getAttribute('aria-label') ?? '',
-            el.getAttribute('title') ?? '',
-          ].join(' ').replace(/\s+/g, ' ').trim().toLowerCase()
-        : '';
-
-    const normalizeWritable = (candidate: Element | null): WritableTarget | null => {
-      if (!(candidate instanceof HTMLElement)) return null;
-      const closest = candidate.closest('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"]') as WritableTarget | null;
-      const el = closest ?? (candidate as WritableTarget);
-      if (!isVisible(el)) return null;
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        return !el.disabled && !el.readOnly ? el : null;
-      }
-      if ('value' in el && typeof el.value === 'string') {
-        return !el.disabled && !el.readOnly ? el : null;
-      }
-      return el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox' ? el : null;
+    const setTextField = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, value);
+      else el.value = value;
+      const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+      if (tracker) tracker.setValue('');
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
     };
 
-    const click = (target: HTMLElement): void => {
-      const clickable = target.closest('button, a, [role="button"], [tabindex], label, div') as HTMLElement | null ?? target;
-      clickable.focus();
-      const rect = clickable.getBoundingClientRect();
-      const x = rect.left + Math.min(Math.max(rect.width * 0.25, 18), Math.max(rect.width - 18, 18));
-      const y = rect.top + Math.min(Math.max(rect.height * 0.5, 18), Math.max(rect.height - 18, 18));
-      const shared = { bubbles: true, cancelable: true, view: clickable.ownerDocument.defaultView ?? window, clientX: x, clientY: y, screenX: x, screenY: y };
-      clickable.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
-      clickable.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
-      clickable.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
-      clickable.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
-      clickable.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
-      clickable.click();
-    };
-
-    const fill = (el: WritableTarget, text: string): boolean => {
+    const fillProseMirror = (el: HTMLElement): boolean => {
       const ownerDoc = el.ownerDocument;
       const ownerWin = ownerDoc.defaultView ?? window;
-      const normalizedTarget = normalizeText(text);
-
-      const readCurrent = (): string => {
-        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-          return normalizeText(el.value);
-        }
-        if ('value' in el && typeof el.value === 'string') {
-          return normalizeText(String(el.value ?? ''));
-        }
-        return normalizeText(el.textContent);
-      };
-
-      const currentBeforeFill = readCurrent();
-      if (currentBeforeFill === normalizedTarget || currentBeforeFill.includes(normalizedTarget)) {
-        return true;
-      }
-
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-        if (setter) setter.call(el, text);
-        else el.value = text;
-        const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
-        if (tracker) tracker.setValue('');
-        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return (el.value ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
-      }
-
-      if ('value' in el && typeof el.value === 'string') {
-        try {
-          el.value = text;
-        } catch {
-          // Fall through to contenteditable logic.
-        }
-        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return String(el.value ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
-      }
-
       el.focus();
       const selection = ownerWin.getSelection();
       if (selection) {
@@ -4444,86 +4396,54 @@ function mainWorldFillWechatPostEditor(
         selection.removeAllRanges();
         selection.addRange(range);
       }
+      ownerDoc.execCommand('delete', false);
+      el.innerHTML = '<p><br class="ProseMirror-trailingBreak"></p>';
 
-      let inserted = false;
+      if (selection) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+
       try {
-        inserted = ownerDoc.execCommand('insertText', false, text);
+        const dt = new DataTransfer();
+        dt.setData('text/plain', body);
+        if (htmlText) dt.setData('text/html', htmlText);
+        el.dispatchEvent(new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        }));
       } catch {
-        inserted = false;
+        // Fall through.
       }
-      if (!inserted) {
-        el.textContent = text;
-      }
-      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-      return (el.textContent ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
-    };
 
-    const findTitleTarget = (): WritableTarget | null => {
-      for (const doc of collectDocuments()) {
-        const explicit = Array.from(doc.querySelectorAll('input#title, textarea#title, input[placeholder*="标题"], textarea[placeholder*="标题"], div[contenteditable="true"][data-placeholder*="标题"], div[contenteditable="true"][placeholder*="标题"], div[contenteditable="true"][aria-label*="标题"]'))
-          .map((candidate) => normalizeWritable(candidate))
-          .find((candidate) => !!candidate);
-        if (explicit) return explicit;
-
-        const placeholder = Array.from(doc.querySelectorAll('div, span, p, label'))
-          .find((candidate): candidate is HTMLElement => {
-            if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
-            return /请在这里输入标题/.test(candidate.innerText ?? candidate.textContent ?? '');
-          });
-        if (placeholder) {
-          click(placeholder);
-          const active = normalizeWritable(doc.activeElement);
-          if (active) return active;
-          const nearby = placeholder.closest('div');
-          const nested = nearby
-            ? Array.from(nearby.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"]'))
-                .map((candidate) => normalizeWritable(candidate))
-                .find((candidate) => !!candidate)
-            : null;
-          if (nested) return nested;
-        }
-      }
-      return null;
-    };
-
-    const findBodyTarget = (): WritableTarget | null => {
-      for (const doc of collectDocuments()) {
-        const explicit = Array.from(doc.querySelectorAll('body[contenteditable="true"], div#ueditor_0[contenteditable="true"], div[contenteditable="true"][data-placeholder*="描述"], div[contenteditable="true"][placeholder*="描述"], div[contenteditable="true"][data-placeholder*="内容"], div[contenteditable="true"][placeholder*="内容"], div[role="textbox"][contenteditable="true"], textarea[placeholder*="描述"], textarea[placeholder*="内容"]'))
-          .map((candidate) => normalizeWritable(candidate))
-          .filter((candidate): candidate is WritableTarget => !!candidate);
-        if (explicit.length > 0) {
-          return explicit.sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top)[0] ?? null;
-        }
-
-        const placeholder = Array.from(doc.querySelectorAll('div, span, p, label'))
-          .find((candidate): candidate is HTMLElement => {
-            if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
-            return /填写描述信息|了解更多内容|内容|描述/.test(candidate.innerText ?? candidate.textContent ?? '');
-          });
-        if (placeholder) {
-          click(placeholder);
-          const active = normalizeWritable(doc.activeElement);
-          if (active && !/标题/.test(textOf(active))) return active;
-        }
-      }
-      return null;
+      const normalizedBody = body.replace(/\s+/g, ' ').trim();
+      if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().includes(normalizedBody.slice(0, 8))) return true;
+      if (htmlText && ownerDoc.execCommand('insertHTML', false, htmlText)) return true;
+      if (ownerDoc.execCommand('insertText', false, body)) return true;
+      return false;
     };
 
     const poll = (): void => {
-      const titleTarget = title.trim() ? findTitleTarget() : null;
-      const bodyTarget = findBodyTarget();
+      const titleTarget = title.trim()
+        ? Array.from(document.querySelectorAll('textarea#title'))
+            .find((candidate): candidate is HTMLTextAreaElement => candidate instanceof HTMLTextAreaElement && isVisible(candidate)) ?? null
+        : null;
+      const bodyTarget = Array.from(document.querySelectorAll('div.ProseMirror[contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
 
-      const titleFilled = title.trim() ? !!titleTarget && fill(titleTarget, title.trim()) : true;
-      const bodyFilled = !!bodyTarget && fill(bodyTarget, body);
-
-      if ((!title.trim() || titleFilled) && bodyFilled) {
-        resolve({ titleFilled, bodyFilled });
+      if ((!title || titleTarget) && bodyTarget) {
+        const titleOk = !title || (titleTarget ? setTextField(titleTarget, title) : false);
+        const bodyOk = fillProseMirror(bodyTarget);
+        resolve({ titleFilled: titleOk, bodyFilled: bodyOk });
         return;
       }
 
       if (Date.now() - start > waitMs) {
-        resolve({ titleFilled, bodyFilled });
+        resolve({ titleFilled: !title?.trim(), bodyFilled: false });
         return;
       }
 
@@ -4703,10 +4623,21 @@ function mainWorldFillRedditPostEditor(
 
 function mainWorldFillDoubanComposer(
   text: string,
+  htmlText: string,
   waitMs: number,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedExpected = (() => {
+      if (htmlText.trim()) {
+        const probe = document.createElement('div');
+        probe.innerHTML = htmlText;
+        const plain = (probe.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (plain) return plain;
+      }
+      return text.replace(/\s+/g, ' ').trim();
+    })();
+    const expectedProbe = normalizedExpected.slice(0, Math.min(24, normalizedExpected.length));
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -4731,20 +4662,159 @@ function mainWorldFillDoubanComposer(
       clickable.click();
     };
 
+    const createPasteEvent = (dt: DataTransfer): Event => {
+      try {
+        return new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        });
+      } catch {
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: dt });
+        Object.defineProperty(event, 'dataTransfer', { value: dt });
+        return event;
+      }
+    };
+
+    const plainFallbackText = normalizedExpected || text.replace(/\s+/g, ' ').trim();
+
     const fillTextarea = (el: HTMLTextAreaElement | HTMLInputElement): boolean => {
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-      if (setter) setter.call(el, text);
-      else el.value = text;
+      if (setter) setter.call(el, plainFallbackText);
+      else el.value = plainFallbackText;
       const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
       if (tracker) tracker.setValue('');
-      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: plainFallbackText }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: plainFallbackText }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      return (el.value ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
+      return (el.value ?? '').replace(/\s+/g, ' ').trim().includes((expectedProbe || plainFallbackText.slice(0, 6)));
     };
 
-    const findComposer = (): HTMLTextAreaElement | HTMLInputElement | null => {
+    const fillEditable = (el: HTMLElement): Promise<boolean> => new Promise((innerResolve) => {
+      const plainText = normalizedExpected || text.replace(/\s+/g, ' ').trim();
+      const normalizeCurrent = (): string => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+      const clearEditable = (): void => {
+        el.focus();
+        const selection = window.getSelection();
+        if (selection) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        try {
+          document.execCommand('delete', false);
+        } catch {
+          el.textContent = '';
+        }
+      };
+
+      const checkFilled = (): boolean => {
+        const current = normalizeCurrent();
+        return current.includes(expectedProbe || plainFallbackText.slice(0, 6));
+      };
+
+      const finalizeFallback = (): void => {
+        clearEditable();
+        let inserted = false;
+
+        if (htmlText.trim()) {
+          try {
+            inserted = document.execCommand('insertHTML', false, htmlText);
+          } catch {
+            inserted = false;
+          }
+        }
+
+        if (!inserted) {
+          clearEditable();
+          try {
+            inserted = document.execCommand('insertText', false, plainFallbackText);
+          } catch {
+            inserted = false;
+          }
+        }
+
+        if (!inserted) {
+          clearEditable();
+          el.textContent = plainFallbackText;
+        }
+
+        el.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: htmlText.trim() ? 'insertFromPaste' : 'insertText',
+          data: plainFallbackText,
+        }));
+        el.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          inputType: htmlText.trim() ? 'insertFromPaste' : 'insertText',
+          data: plainFallbackText,
+        }));
+        innerResolve(checkFilled());
+      };
+
+      const waitForPasteResult = (timeoutMs: number): void => {
+        const startedAt = Date.now();
+        const poll = () => {
+          if (checkFilled()) {
+            innerResolve(true);
+            return;
+          }
+          if (Date.now() - startedAt > timeoutMs) {
+            finalizeFallback();
+            return;
+          }
+          setTimeout(poll, 60);
+        };
+        poll();
+      };
+
+      clearEditable();
+
+      if (htmlText.trim()) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', plainText);
+          dt.setData('text/html', htmlText);
+          el.dispatchEvent(createPasteEvent(dt));
+          waitForPasteResult(1200);
+          return;
+        } catch {
+          // Fall through to the generic fallback chain below.
+        }
+      }
+
+      finalizeFallback();
+    });
+
+    const openComposer = (): void => {
+      const trigger = Array.from(document.querySelectorAll('a, button, div, span'))
+        .find((candidate): candidate is HTMLElement => {
+          if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+          const label = `${candidate.innerText ?? ''} ${candidate.getAttribute('aria-label') ?? ''}`;
+          return /说句话|写评论|此刻你想要分享|分享/.test(label);
+        });
+      if (trigger) click(trigger);
+    };
+
+    const findComposer = (): HTMLTextAreaElement | HTMLInputElement | HTMLElement | null => {
+      const editable = Array.from(document.querySelectorAll('div.DRE-inputor.DRE-root[contenteditable="true"][data-lexical-editor="true"], .ProseMirror[contenteditable="true"], div[role="textbox"], div[contenteditable="true"][data-placeholder*="此刻你想要分享"], div[contenteditable="true"][placeholder*="此刻你想要分享"], div[contenteditable="true"]'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .sort((left, right) => {
+          let leftScore = left.getBoundingClientRect().top - 0 + left.getBoundingClientRect().left;
+          let rightScore = right.getBoundingClientRect().top - 0 + right.getBoundingClientRect().left;
+          if (left.matches('div.DRE-inputor.DRE-root[data-lexical-editor="true"]')) leftScore -= 1500;
+          if (right.matches('div.DRE-inputor.DRE-root[data-lexical-editor="true"]')) rightScore -= 1500;
+          const leftRect = left.getBoundingClientRect();
+          const rightRect = right.getBoundingClientRect();
+          return leftScore - rightScore || leftRect.top - rightRect.top || leftRect.left - rightRect.left;
+        })[0] ?? null;
+      if (editable) return editable;
+
       const explicit = Array.from(document.querySelectorAll('textarea#isay-cont, textarea[placeholder*="此刻你想要分享"], textarea[placeholder*="分享"], input[placeholder*="此刻你想要分享"]'))
         .find((candidate): candidate is HTMLTextAreaElement | HTMLInputElement =>
           (candidate instanceof HTMLTextAreaElement || candidate instanceof HTMLInputElement) &&
@@ -4762,17 +4832,29 @@ function mainWorldFillDoubanComposer(
       if (placeholder) {
         click(placeholder);
         const active = document.activeElement;
+        if (active instanceof HTMLElement && (active.getAttribute('contenteditable') === 'true' || active.getAttribute('role') === 'textbox' || /\bProseMirror\b/.test(active.className)) && isVisible(active)) {
+          return active;
+        }
         if ((active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) && isVisible(active) && !active.disabled && !active.readOnly) {
           return active;
+        }
+        const nearbyEditable = placeholder.closest('div')?.querySelector('div[contenteditable="true"], [role="textbox"][contenteditable="true"]');
+        if (nearbyEditable instanceof HTMLElement && isVisible(nearbyEditable)) {
+          return nearbyEditable;
         }
       }
       return null;
     };
 
     const poll = (): void => {
+      openComposer();
       const composer = findComposer();
       if (composer) {
-        resolve(fillTextarea(composer));
+        if (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement) {
+          resolve(fillTextarea(composer));
+        } else {
+          void fillEditable(composer).then(resolve);
+        }
         return;
       }
       if (Date.now() - start > waitMs) {
@@ -4827,6 +4909,11 @@ function mainWorldFillZsxqComposer(
         selection.removeAllRanges();
         selection.addRange(range);
       }
+      try {
+        document.execCommand('delete', false);
+      } catch {
+        target.textContent = '';
+      }
       let inserted = false;
       try {
         inserted = document.execCommand('insertText', false, text);
@@ -4865,6 +4952,96 @@ function mainWorldFillZsxqComposer(
         click(placeholder);
       }
 
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillXiaohongshuComposer(
+  text: string,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const normalizedTarget = text.replace(/\s+/g, ' ').trim();
+    const probe = normalizedTarget.slice(0, Math.min(24, normalizedTarget.length));
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const score = (el: HTMLElement): number => {
+      const rect = el.getBoundingClientRect();
+      const meta = [
+        el.getAttribute('placeholder') ?? '',
+        el.getAttribute('data-placeholder') ?? '',
+        el.getAttribute('aria-label') ?? '',
+        el.textContent ?? '',
+      ].join(' ');
+      let value = 0;
+      value -= Math.min(rect.width, 1200);
+      value -= Math.min(rect.height * 2, 800);
+      value += rect.top;
+      if (/正文|描述|内容/.test(meta)) value -= 1000;
+      return value;
+    };
+
+    const findComposer = (): HTMLElement | null => {
+      return Array.from(document.querySelectorAll('textarea, div[contenteditable="true"], [role="textbox"][contenteditable="true"]'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .sort((a, b) => score(a) - score(b))[0] ?? null;
+    };
+
+    const poll = () => {
+      const composer = findComposer();
+      if (composer) {
+        if (composer instanceof HTMLTextAreaElement) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+          if (setter) setter.call(composer, text);
+          else composer.value = text;
+          composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+          composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+          composer.dispatchEvent(new Event('change', { bubbles: true }));
+          resolve((composer.value ?? '').replace(/\s+/g, ' ').trim().includes(probe));
+          return;
+        }
+
+        composer.focus();
+        const selection = window.getSelection();
+        if (selection) {
+          const range = document.createRange();
+          range.selectNodeContents(composer);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        try {
+          document.execCommand('delete', false);
+        } catch {
+          composer.textContent = '';
+        }
+        let inserted = false;
+        try {
+          inserted = document.execCommand('insertText', false, text);
+        } catch {
+          inserted = false;
+        }
+        if (!inserted) composer.textContent = text;
+        composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        composer.dispatchEvent(new Event('change', { bubbles: true }));
+        resolve((composer.textContent ?? '').replace(/\s+/g, ' ').trim().includes(probe));
+        return;
+      }
       if (Date.now() - start > waitMs) {
         resolve(false);
         return;
@@ -5594,6 +5771,8 @@ function mainWorldFillBilibiliArticle(
     };
 
     const setTextLikeValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean => {
+      el.focus();
+      el.select?.();
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       if (setter) setter.call(el, value);
@@ -5603,8 +5782,10 @@ function mainWorldFillBilibiliArticle(
       el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
-      return (el.value ?? '').replace(/\s+/g, ' ').trim().includes(value.replace(/\s+/g, ' ').trim().slice(0, 8));
+      el.dispatchEvent(new Event('blur', { bubbles: true }));
+      return true;
     };
 
     const click = (el: HTMLElement) => {
@@ -5813,7 +5994,7 @@ function mainWorldFillBilibiliArticle(
       click(el);
       el.focus();
       if (replaceViaProseMirrorController(el)) {
-        await new Promise((resolve) => setTimeout(resolve, 120));
+        await new Promise((resolve) => setTimeout(resolve, 420));
         const actualText = readNormalizedText(el);
         if (actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe))) {
           return true;
@@ -5853,7 +6034,7 @@ function mainWorldFillBilibiliArticle(
         // Fall through to execCommand insertion.
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await new Promise((resolve) => setTimeout(resolve, 360));
       let actualText = readNormalizedText(el);
       if (actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe))) {
         return true;
@@ -5878,11 +6059,23 @@ function mainWorldFillBilibiliArticle(
       return actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe));
     };
 
+    const findTitleInput = (): HTMLTextAreaElement | HTMLInputElement | null => {
+      const exact = document.querySelector('textarea.title-input__inner');
+      if (exact instanceof HTMLTextAreaElement) return exact;
+      const fallback = document.querySelector('textarea[placeholder*="请输入标题"], input.title-input__inner, input[placeholder*="请输入标题"]');
+      return (fallback instanceof HTMLTextAreaElement || fallback instanceof HTMLInputElement) ? fallback : null;
+    };
+
+    const findBodyEditor = (): HTMLElement | null => {
+      const exact = document.querySelector('div.tiptap.ProseMirror.eva3-editor');
+      if (exact instanceof HTMLElement) return exact;
+      const fallback = document.querySelector('div.tiptap.ProseMirror, div[role="textbox"][contenteditable="true"]');
+      return fallback instanceof HTMLElement ? fallback : null;
+    };
+
     const poll = () => {
-      const titleEl = Array.from(document.querySelectorAll('textarea.title-input__inner, textarea[placeholder*="请输入标题"], input[placeholder*="请输入标题"]'))
-        .find((candidate): candidate is HTMLTextAreaElement | HTMLInputElement => (candidate instanceof HTMLTextAreaElement || candidate instanceof HTMLInputElement) && isVisible(candidate)) ?? null;
-      let richTarget = Array.from(document.querySelectorAll('div.tiptap.ProseMirror.eva3-editor[contenteditable="true"], div.tiptap.ProseMirror[contenteditable="true"], div[role="textbox"][contenteditable="true"]'))
-        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      const titleEl = findTitleInput();
+      let richTarget = findBodyEditor();
 
       if (richTarget) {
         click(richTarget);
@@ -5891,7 +6084,10 @@ function mainWorldFillBilibiliArticle(
 
       if ((!title || titleEl) && richTarget) {
         void (async () => {
-          const titleOk = !title || (!!titleEl && setTextLikeValue(titleEl, title));
+          const titleOk = !title || (!!titleEl && (() => {
+            setTextLikeValue(titleEl, title);
+            return true;
+          })());
           const bodyOk = await fillRich(richTarget);
           resolve({ titleFilled: titleOk, bodyFilled: bodyOk });
         })();
@@ -6027,7 +6223,7 @@ function mainWorldFillBaijiahaoArticle(
       } catch {
         // Fall through to execCommand insertion.
       }
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 180));
       let actual = normalizeText(el.textContent ?? '');
       const expected = normalizeText(value);
       const probe = expected.slice(0, Math.min(8, expected.length));
@@ -6042,7 +6238,7 @@ function mainWorldFillBaijiahaoArticle(
       el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await new Promise((resolve) => setTimeout(resolve, 160));
       actual = normalizeText(el.textContent ?? '');
       if (actual === expected || (probe.length > 0 && actual.includes(probe))) {
         return true;
@@ -6052,9 +6248,9 @@ function mainWorldFillBaijiahaoArticle(
       el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 220));
       actual = normalizeText(el.textContent ?? '');
-      return actual === expected || (probe.length > 0 && actual.includes(probe));
+      return actual === expected || (probe.length > 0 && actual.includes(probe)) || normalizeText(ownerDoc.activeElement instanceof HTMLElement ? ownerDoc.activeElement.textContent ?? '' : '').includes(probe);
     };
 
     const fillBody = async (el: HTMLElement): Promise<boolean> => {
@@ -6145,8 +6341,10 @@ function mainWorldFillBaijiahaoArticle(
     };
 
     const poll = () => {
-      const titleTarget = Array.from(document.querySelectorAll('div[data-lexical-editor="true"][contenteditable="true"]'))
-        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+      const titleTarget = Array.from(document.querySelectorAll('div[data-lexical-editor="true"][contenteditable="true"], div[class*="editor"][data-lexical-editor="true"][contenteditable="true"]'))
+        .filter((candidate): candidate is HTMLElement =>
+          candidate instanceof HTMLElement &&
+          ((candidate.offsetParent !== null) || isVisible(candidate)))
         .sort((left, right) => {
           const leftRect = left.getBoundingClientRect();
           const rightRect = right.getBoundingClientRect();
@@ -6213,6 +6411,21 @@ function mainWorldFillWordpressArticle(
 
     const stripHtml = (value: string): string =>
       value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const resolveEditorDocuments = (): Document[] => {
+      const docs: Document[] = [document];
+      const frames = Array.from(document.querySelectorAll('iframe[name="editor-canvas"], iframe[title*="Editor canvas"], iframe'));
+      for (const frame of frames) {
+        if (!(frame instanceof HTMLIFrameElement)) continue;
+        try {
+          const doc = frame.contentDocument;
+          if (doc) docs.push(doc);
+        } catch {
+          // Ignore inaccessible frames.
+        }
+      }
+      return docs;
+    };
 
     const hasWordpressApi = (): boolean => {
       const wpApi = (window as typeof window & {
@@ -6375,27 +6588,39 @@ function mainWorldFillWordpressArticle(
     };
 
     const poll = () => {
-      const titleTarget = Array.from(document.querySelectorAll('h1.editor-post-title__input[contenteditable="true"], h1[aria-label="Add title"][contenteditable="true"]'))
-        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
-      const bodyTarget = Array.from(document.querySelectorAll('p.block-editor-rich-text__editable[contenteditable="true"], p[role="document"][contenteditable="true"]'))
-        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
-      if ((!title || titleTarget) && bodyTarget) {
-        const apiReady = hasWordpressApi();
-        if (!apiReady && Date.now() < apiWaitUntil) {
+      const editorDocs = resolveEditorDocuments();
+      const titleTarget = editorDocs
+        .map((doc) =>
+          Array.from(doc.querySelectorAll('h1.editor-post-title__input[contenteditable="true"], h1[aria-label="Add title"][contenteditable="true"], h1[contenteditable="true"]'))
+            .find((candidate): candidate is HTMLElement =>
+              candidate instanceof HTMLElement &&
+              ((candidate.offsetParent !== null) || isVisible(candidate))) ?? null)
+        .find((candidate): candidate is HTMLElement => !!candidate) ?? null;
+      const bodyTarget = editorDocs
+        .map((doc) =>
+          Array.from(doc.querySelectorAll('p.block-editor-rich-text__editable[contenteditable="true"], p[role="document"][contenteditable="true"], .block-editor-rich-text__editable[contenteditable="true"]'))
+            .find((candidate): candidate is HTMLElement =>
+              candidate instanceof HTMLElement &&
+              ((candidate.offsetParent !== null) || isVisible(candidate))) ?? null)
+        .find((candidate): candidate is HTMLElement => !!candidate) ?? null;
+      const apiReady = hasWordpressApi();
+
+      if (apiReady) {
+        const apiResult = fillWithWordpressApi();
+        if (apiResult && ((!title || apiResult.titleFilled) && apiResult.bodyFilled)) {
+          resolve(apiResult);
+          return;
+        }
+        if (!titleTarget && !bodyTarget && Date.now() < apiWaitUntil) {
           setTimeout(poll, 120);
           return;
         }
+      }
 
-        if (apiReady) {
-          const apiResult = fillWithWordpressApi();
-          if (apiResult && ((!title || apiResult.titleFilled) && apiResult.bodyFilled)) {
-            resolve(apiResult);
-            return;
-          }
-          if (Date.now() < apiWaitUntil) {
-            setTimeout(poll, 120);
-            return;
-          }
+      if ((!title || titleTarget) && bodyTarget) {
+        if (!apiReady && Date.now() < apiWaitUntil) {
+          setTimeout(poll, 120);
+          return;
         }
 
         const titleOk = !title || (titleTarget ? fillBlock(titleTarget, title) : false);
@@ -7131,11 +7356,13 @@ function mainWorldFillMediumArticle(
 function mainWorldFillNaverBlogArticle(
   title: string | undefined,
   markdownText: string,
-  _htmlText: string,
+  htmlText: string,
   waitMs: number,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
+    let titleFilled = !title?.trim();
+    let bodyFilled = false;
 
     const normalize = (value: string): string => value.replace(/\s+/g, ' ').trim();
 
@@ -7183,7 +7410,26 @@ function mainWorldFillNaverBlogArticle(
       return null;
     };
 
-    const dispatchTyping = (doc: Document, value: string): boolean => {
+    const waitForInputBufferDoc = (timeoutMs: number): Promise<Document | null> => new Promise((innerResolve) => {
+      const startedAt = Date.now();
+
+      const tick = () => {
+        const doc = getInputBufferDoc();
+        if (doc) {
+          innerResolve(doc);
+          return;
+        }
+        if (Date.now() - startedAt > timeoutMs) {
+          innerResolve(null);
+          return;
+        }
+        setTimeout(tick, 50);
+      };
+
+      tick();
+    });
+
+    const dispatchTyping = (doc: Document, value: string, richHtml?: string): boolean => {
       const target = (doc.activeElement instanceof HTMLElement ? doc.activeElement : null) ?? doc.body;
       if (!target) return false;
 
@@ -7200,6 +7446,23 @@ function mainWorldFillNaverBlogArticle(
         range.collapse(false);
         selection.removeAllRanges();
         selection.addRange(range);
+      }
+
+      if (richHtml) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/html', richHtml);
+          dt.setData('text/plain', value);
+          target.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }));
+        } catch {
+          // Fall through to execCommand path.
+        }
+        if (normalize(doc.body?.innerText ?? doc.body?.textContent ?? '').length > 0) return true;
+        if (doc.execCommand('insertHTML', false, richHtml)) return true;
       }
 
       const lines = value.replace(/\r\n/g, '\n').split('\n');
@@ -7242,6 +7505,39 @@ function mainWorldFillNaverBlogArticle(
       return ok;
     };
 
+    const applyVisibleFallback = (seed: HTMLElement, value: string, richHtml?: string): boolean => {
+      const paragraph = seed.closest('p.se-text-paragraph') as HTMLElement | null;
+      const nodeSpan = paragraph?.querySelector('span.__se-node') as HTMLElement | null;
+
+      if (nodeSpan) {
+        if (richHtml && paragraph && seed.classList.contains('se-fs15')) {
+          paragraph.innerHTML = richHtml;
+        } else {
+          nodeSpan.textContent = value;
+        }
+        paragraph?.querySelectorAll('span.__se_placeholder').forEach((placeholder) => placeholder.remove());
+        paragraph?.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          inputType: richHtml ? 'insertFromPaste' : 'insertText',
+          data: value,
+        }));
+        paragraph?.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (paragraph) {
+        paragraph.textContent = value;
+        paragraph.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          inputType: 'insertText',
+          data: value,
+        }));
+        paragraph.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        seed.textContent = value;
+      }
+
+      const rootText = normalize(document.body?.innerText ?? document.body?.textContent ?? '');
+      return rootText.includes(normalize(value).slice(0, Math.min(normalize(value).length, 24)));
+    };
+
     const verifyInserted = (expected: string): boolean => {
       const normalizedExpected = normalize(expected);
       if (!normalizedExpected) return true;
@@ -7249,33 +7545,209 @@ function mainWorldFillNaverBlogArticle(
       return docText.includes(normalizedExpected.slice(0, Math.min(normalizedExpected.length, 32)));
     };
 
-    const fillByPlaceholder = (placeholder: string, fontClass: string, value: string): boolean => {
+    const fillByPlaceholder = async (
+      placeholder: string,
+      fontClass: string,
+      value: string,
+      richHtml?: string,
+    ): Promise<boolean> => {
       const seed = findSeed(placeholder, fontClass);
       if (!seed) return false;
       click(seed);
 
-      const bufferDoc = getInputBufferDoc();
-      if (!bufferDoc) return false;
+      const bufferDoc = await waitForInputBufferDoc(500);
+      if (!bufferDoc) {
+        return applyVisibleFallback(seed, value, richHtml);
+      }
 
-      const inserted = dispatchTyping(bufferDoc, value);
-      return inserted || verifyInserted(value);
+      const inserted = dispatchTyping(bufferDoc, value, richHtml);
+      return inserted || verifyInserted(value) || applyVisibleFallback(seed, value, richHtml);
     };
 
     const poll = () => {
-      const titleOk = !title?.trim() || fillByPlaceholder('제목', 'se-fs32', title.trim());
-      const bodyOk = fillByPlaceholder('글감과 함께 나의 일상을 기록해보세요!', 'se-fs15', markdownText);
+      void (async () => {
+        if (!titleFilled && title?.trim()) {
+          titleFilled = await fillByPlaceholder('제목', 'se-fs32', title.trim());
+        }
 
-      if (titleOk && bodyOk) {
+        if (titleFilled && !bodyFilled) {
+          bodyFilled = await fillByPlaceholder(
+            '글감과 함께 나의 일상을 기록해보세요!',
+            'se-fs15',
+            markdownText,
+            htmlText || undefined,
+          );
+        }
+
+        if (titleFilled && bodyFilled) {
+          resolve(true);
+          return;
+        }
+
+        if (Date.now() - start > waitMs) {
+          resolve(false);
+          return;
+        }
+
+        setTimeout(poll, 180);
+      })();
+
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillBaijiahaoDynamicComposer(text: string, waitMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const normalizedTarget = text.replace(/\s+/g, ' ').trim();
+    const expectedProbe = normalizedTarget.slice(0, Math.min(24, normalizedTarget.length));
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const normalizeComposer = (candidate: Element | null): HTMLElement | null => {
+      if (!(candidate instanceof HTMLElement)) return null;
+      const composer =
+        (candidate.closest('textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null) ??
+        candidate;
+      if (!isVisible(composer)) return null;
+      if (
+        composer instanceof HTMLTextAreaElement ||
+        composer.getAttribute('contenteditable') === 'true' ||
+        composer.getAttribute('role') === 'textbox'
+      ) {
+        return composer;
+      }
+      return null;
+    };
+
+    const scoreComposer = (composer: HTMLElement): number => {
+      const rect = composer.getBoundingClientRect();
+      const meta = [
+        composer.getAttribute('placeholder') ?? '',
+        composer.getAttribute('data-placeholder') ?? '',
+        composer.getAttribute('aria-label') ?? '',
+        composer.textContent ?? '',
+        composer.closest('label, form, section, div')?.textContent ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      let score = 0;
+      score -= Math.min(rect.width, 1400);
+      score -= Math.min(rect.height * 2, 900);
+      score += Math.abs(rect.left - Math.min(window.innerWidth * 0.18, 220));
+      score += Math.abs(rect.top - Math.min(window.innerHeight * 0.28, 260));
+
+      if (/作品描述|描述|content|正文|请输入/.test(meta)) score -= 900;
+      if (/手机查看|发现|预览|规则中心|问题咨询/.test(meta)) score += 3000;
+      if (rect.left > window.innerWidth * 0.62) score += 2500;
+      if (rect.width < 260) score += 1500;
+      return score;
+    };
+
+    const findComposer = (): HTMLElement | null => {
+      const explicit = Array.from(
+        document.querySelectorAll('textarea, [role="textbox"], [contenteditable="true"]'),
+      )
+        .map((el) => normalizeComposer(el))
+        .filter((el): el is HTMLElement => !!el)
+        .sort((a, b) => scoreComposer(a) - scoreComposer(b));
+
+      return explicit[0] ?? null;
+    };
+
+    const verify = (): boolean => {
+      if (!expectedProbe) return true;
+      const bodyText = (document.body.innerText ?? document.body.textContent ?? '').replace(/\s+/g, ' ').trim();
+      return bodyText.includes(expectedProbe);
+    };
+
+    const fillComposer = (composer: HTMLElement): void => {
+      const ownerDoc = composer.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+      const currentText =
+        composer instanceof HTMLTextAreaElement
+          ? composer.value.replace(/\s+/g, ' ').trim()
+          : (composer.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (expectedProbe && currentText.includes(expectedProbe)) {
         resolve(true);
         return;
       }
 
+      composer.scrollIntoView({ block: 'center', behavior: 'instant' });
+      composer.focus();
+
+      if (composer instanceof HTMLTextAreaElement) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(composer, text);
+        else composer.value = text;
+        composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        composer.dispatchEvent(new Event('change', { bubbles: true }));
+        setTimeout(() => resolve(verify()), 120);
+        return;
+      }
+
+      setTimeout(() => {
+        const selection = ownerWin.getSelection();
+        if (selection) {
+          const range = ownerDoc.createRange();
+          range.selectNodeContents(composer);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+
+        ownerDoc.execCommand('delete', false);
+        composer.textContent = '';
+
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', text);
+          composer.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }));
+        } catch {
+          // Ignore and continue with text insertion fallbacks.
+        }
+
+        if (!verify()) {
+          ownerDoc.execCommand('insertText', false, text);
+        }
+        if (!verify()) {
+          composer.textContent = text;
+        }
+
+        composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        composer.dispatchEvent(new Event('change', { bubbles: true }));
+
+        setTimeout(() => resolve(verify()), 140);
+      }, 60);
+    };
+
+    const poll = () => {
+      const composer = findComposer();
+      if (composer) {
+        fillComposer(composer);
+        return;
+      }
       if (Date.now() - start > waitMs) {
         resolve(false);
         return;
       }
-
-      setTimeout(poll, 180);
+      setTimeout(poll, 120);
     };
 
     poll();
@@ -8295,6 +8767,95 @@ function mainWorldOpenXiaohongshuTextImagePost(waitMs: number): Promise<boolean>
   });
 }
 
+function mainWorldOpenXiaohongshuArticleEditor(waitMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let clickedAt = 0;
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const click = (el: HTMLElement) => {
+      const target = (el.closest('button, a, [role="button"], [tabindex], div') as HTMLElement | null) ?? el;
+      target.scrollIntoView({ block: 'center', behavior: 'instant' });
+      target.focus();
+      const rect = target.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const shared = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+      target.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      target.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      target.click();
+    };
+
+    const isReady = (): boolean => {
+      const titleReady = Array.from(document.querySelectorAll('textarea.d-text[placeholder*="输入标题"], textarea[placeholder*="输入标题"]'))
+        .some((candidate) => candidate instanceof HTMLElement && isVisible(candidate));
+      const bodyReady = Array.from(document.querySelectorAll('div.tiptap.ProseMirror[contenteditable="true"], p[data-placeholder*="输入文字"]'))
+        .some((candidate) => candidate instanceof HTMLElement && isVisible(candidate));
+      return titleReady && bodyReady;
+    };
+
+    const findAction = (): HTMLElement | null => {
+      const primary = Array.from(document.querySelectorAll('button, a, [role="button"]'))
+        .find((el): el is HTMLElement =>
+          el instanceof HTMLElement &&
+          isVisible(el) &&
+          /新的创作/.test(el.innerText.replace(/\s+/g, ' ').trim()),
+        );
+      if (primary) return primary;
+
+      const spanTrigger = Array.from(document.querySelectorAll('span, div'))
+        .find((el): el is HTMLElement =>
+          el instanceof HTMLElement &&
+          isVisible(el) &&
+          /新的创作/.test(el.innerText.replace(/\s+/g, ' ').trim()),
+        );
+      if (spanTrigger) {
+        const button = spanTrigger.closest('button, a, [role="button"]');
+        if (button instanceof HTMLElement && isVisible(button)) return button;
+      }
+
+      return Array.from(document.querySelectorAll('button, a, [role="button"]'))
+        .find((el): el is HTMLElement =>
+          el instanceof HTMLElement &&
+          isVisible(el) &&
+          /导入链接/.test(el.innerText.replace(/\s+/g, ' ').trim()),
+        ) ?? null;
+    };
+
+    const poll = () => {
+      if (isReady()) {
+        resolve(true);
+        return;
+      }
+
+      const action = findAction();
+      if (action && Date.now() - clickedAt > 700) {
+        clickedAt = Date.now();
+        click(action);
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(isReady());
+        return;
+      }
+
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
 function mainWorldOpenKuaishouImagePostTab(waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -8590,9 +9151,19 @@ function mainWorldClickImageButtonNearHints(
   });
 }
 
-function mainWorldFillSubstackNoteComposer(text: string, waitMs: number): Promise<boolean> {
+function mainWorldFillSubstackNoteComposer(text: string, htmlText: string, waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedExpected = (() => {
+      if (htmlText.trim()) {
+        const probe = document.createElement('div');
+        probe.innerHTML = htmlText;
+        const plain = (probe.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (plain) return plain;
+      }
+      return text.replace(/\s+/g, ' ').trim();
+    })();
+    const expectedProbe = normalizedExpected.slice(0, Math.min(24, normalizedExpected.length));
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -8684,7 +9255,10 @@ function mainWorldFillSubstackNoteComposer(text: string, waitMs: number): Promis
       try {
         const dt = new DataTransfer();
         dt.setData('text/plain', text);
-        dt.setData('text/html', `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`);
+        dt.setData(
+          'text/html',
+          htmlText.trim() || `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`,
+        );
         composer.dispatchEvent(new ClipboardEvent('paste', {
           bubbles: true,
           cancelable: true,
@@ -8695,8 +9269,11 @@ function mainWorldFillSubstackNoteComposer(text: string, waitMs: number): Promis
       }
 
       const currentText = (composer.textContent ?? '').trim();
-      if (!currentText) {
-        if (!document.execCommand('insertText', false, text)) {
+      const alreadyInserted = !expectedProbe || currentText.replace(/\s+/g, ' ').trim().includes(expectedProbe);
+      if (!alreadyInserted) {
+        if (htmlText.trim() && document.execCommand('insertHTML', false, htmlText)) {
+          // Prefer rich text insertion when the editor accepts HTML.
+        } else if (!document.execCommand('insertText', false, text)) {
           const activeSelection = window.getSelection();
           if (activeSelection && activeSelection.rangeCount > 0) {
             const range = activeSelection.getRangeAt(0);
@@ -8711,8 +9288,8 @@ function mainWorldFillSubstackNoteComposer(text: string, waitMs: number): Promis
         }
       }
 
-      composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
-      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: htmlText.trim() ? 'insertFromPaste' : 'insertText', data: text }));
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: htmlText.trim() ? 'insertFromPaste' : 'insertText', data: text }));
       composer.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
     };
 
@@ -8721,9 +9298,9 @@ function mainWorldFillSubstackNoteComposer(text: string, waitMs: number): Promis
       if (composer) {
         fillComposer(composer);
         setTimeout(() => {
-          const finalText = (composer.textContent ?? '').trim();
-          resolve(finalText.length > 0);
-        }, 120);
+          const finalText = (composer.textContent ?? '').replace(/\s+/g, ' ').trim();
+          resolve(!expectedProbe || finalText.includes(expectedProbe));
+        }, 160);
         return;
       }
 

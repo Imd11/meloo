@@ -27,6 +27,18 @@ const html = async (url: string): Promise<string | null> => {
   }
 };
 
+const htmlWithMeta = async (
+  url: string,
+): Promise<{ url: string; text: string } | null> => {
+  try {
+    const res = await fetch(url, { credentials: 'include' });
+    if (!res.ok) return null;
+    return { url: res.url, text: await res.text() };
+  } catch {
+    return null;
+  }
+};
+
 const toHttps = (url?: string): string | undefined =>
   url ? url.replace(/^http:\/\//, 'https://') : undefined;
 
@@ -47,6 +59,83 @@ const proxyImage = (url: string | undefined, referer?: string): Promise<string |
       },
     );
   });
+};
+
+const NAVER_RESERVED_PATHS = new Set([
+  '',
+  'PostWriteForm.naver',
+  'PostList.naver',
+  'BlogHome.naver',
+  'MyBlog.naver',
+  'SectionPostView.naver',
+  'ProxyBlog.naver',
+  'GoBlog.naver',
+  'GoBlogWrite.naver',
+  'post',
+  'blogpeople',
+]);
+
+const sanitizeNaverBlogId = (value?: string | null): string | undefined => {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return undefined;
+  if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return undefined;
+  if (NAVER_RESERVED_PATHS.has(trimmed)) return undefined;
+  return trimmed;
+};
+
+const extractNaverBlogIdFromUrl = (rawUrl?: string | null): string | undefined => {
+  if (!rawUrl) return undefined;
+  try {
+    const url = new URL(rawUrl);
+    const fromQuery = sanitizeNaverBlogId(url.searchParams.get('blogId'));
+    if (fromQuery) return fromQuery;
+
+    const host = url.hostname.toLowerCase();
+    if (host === 'blog.naver.com') {
+      return sanitizeNaverBlogId(
+        decodeURIComponent(url.pathname.replace(/^\/+/, '').split('/')[0] ?? ''),
+      );
+    }
+
+    if (host.endsWith('.blog.me')) {
+      return sanitizeNaverBlogId(host.replace(/\.blog\.me$/i, ''));
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+};
+
+const extractNaverBlogIdFromHtml = (htmlText: string): string | undefined => {
+  const patterns = [
+    /https?:\/\/blog\.naver\.com\/([A-Za-z0-9._-]+)\/postwrite/i,
+    /https?:\/\/blog\.naver\.com\/([A-Za-z0-9._-]+)\b/i,
+    /https?:\/\/([A-Za-z0-9._-]+)\.blog\.me\//i,
+    /[?&]blogId=([A-Za-z0-9._-]+)/i,
+  ];
+
+  for (const pattern of patterns) {
+    const extracted = sanitizeNaverBlogId(htmlText.match(pattern)?.[1]);
+    if (extracted) return extracted;
+  }
+
+  return undefined;
+};
+
+const decodeHtmlEntities = (value: string): string =>
+  value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+
+const extractFirstMatch = (text: string, patterns: RegExp[]): string | undefined => {
+  for (const pattern of patterns) {
+    const matched = text.match(pattern)?.[1];
+    if (matched) return decodeHtmlEntities(matched).trim();
+  }
+  return undefined;
 };
 
 // ── Platform fetchers ─────────────────────────────────────────────────────
@@ -364,6 +453,107 @@ const fetchSubstack: ProfileFetcher = async () => {
   };
 };
 
+export const fetchNaverBlogProfile: ProfileFetcher = async () => {
+  const myBlogPage = await htmlWithMeta('https://blog.naver.com/MyBlog.naver');
+  const myBlogId =
+    extractNaverBlogIdFromUrl(myBlogPage?.url) ??
+    extractNaverBlogIdFromHtml(myBlogPage?.text ?? '');
+
+  if (myBlogId) {
+    const avatarMatch =
+      myBlogPage?.text.match(/<img[^>]+src="([^"]+)"[^>]+(?:프로필|profile|avatar)/i) ??
+      myBlogPage?.text.match(/"profileImage(?:Url)?"\s*:\s*"(https?:[^"]+)"/i);
+    return {
+      username: myBlogId,
+      avatarUrl: await proxyImage(toHttps(avatarMatch?.[1]), 'https://blog.naver.com/'),
+    };
+  }
+
+  const homePage = await htmlWithMeta('https://section.blog.naver.com/BlogHome.naver?directoryNo=0&currentPage=1&groupId=0');
+  const homeBlogId =
+    extractNaverBlogIdFromUrl(homePage?.url) ??
+    extractNaverBlogIdFromHtml(homePage?.text ?? '');
+
+  if (!homeBlogId) return null;
+
+  const homeAvatarMatch =
+    homePage?.text.match(/<img[^>]+src="([^"]+)"[^>]+(?:프로필|profile|avatar)/i) ??
+    homePage?.text.match(/"profileImage(?:Url)?"\s*:\s*"(https?:[^"]+)"/i);
+
+  return {
+    username: homeBlogId,
+    avatarUrl: await proxyImage(toHttps(homeAvatarMatch?.[1]), 'https://section.blog.naver.com/'),
+  };
+};
+
+export const fetchBrunchStoryProfile: ProfileFetcher = async () => {
+  const page = await htmlWithMeta('https://brunch.co.kr/write');
+  if (!page) return null;
+
+  const username =
+    extractFirstMatch(page.text, [
+      /"nickName"\s*:\s*"([^"]+)"/i,
+      /"nickname"\s*:\s*"([^"]+)"/i,
+      /"authorName"\s*:\s*"([^"]+)"/i,
+      /"writerName"\s*:\s*"([^"]+)"/i,
+    ]) ??
+    extractFirstMatch(page.text, [
+      /https?:\/\/brunch\.co\.kr\/@([A-Za-z0-9._-]+)/i,
+      /"profileUrl"\s*:\s*"\/@([^"]+)"/i,
+      /"homeUrl"\s*:\s*"\/@([^"]+)"/i,
+    ]);
+
+  if (!username) return null;
+
+  const avatarUrl = extractFirstMatch(page.text, [
+    /"profileImageUrl"\s*:\s*"(https?:[^"]+)"/i,
+    /"profileImgUrl"\s*:\s*"(https?:[^"]+)"/i,
+    /"profileImage"\s*:\s*"(https?:[^"]+)"/i,
+  ]);
+
+  return {
+    username,
+    avatarUrl: await proxyImage(toHttps(avatarUrl), 'https://brunch.co.kr/'),
+  };
+};
+
+export const fetchNoteProfile: ProfileFetcher = async () => {
+  const page = await htmlWithMeta('https://note.com/settings/profile');
+  if (!page) return null;
+
+  const username =
+    extractFirstMatch(page.text, [
+      /name="urlname"[^>]*value="([^"]+)"/i,
+      /"urlname"\s*:\s*"([^"]+)"/i,
+      /"noteId"\s*:\s*"([^"]+)"/i,
+    ]) ??
+    extractFirstMatch(page.url, [
+      /https?:\/\/note\.com\/([^/?#]+)\/settings/i,
+    ]);
+
+  const displayName =
+    extractFirstMatch(page.text, [
+      /name="nickname"[^>]*value="([^"]+)"/i,
+      /name="name"[^>]*value="([^"]+)"/i,
+      /"nickname"\s*:\s*"([^"]+)"/i,
+      /"display_name"\s*:\s*"([^"]+)"/i,
+    ]) ??
+    username;
+
+  if (!displayName) return null;
+
+  const avatarUrl = extractFirstMatch(page.text, [
+    /"user_profile_image_path"\s*:\s*"(https?:[^"]+)"/i,
+    /"profile_image_url"\s*:\s*"(https?:[^"]+)"/i,
+    /"avatar_url"\s*:\s*"(https?:[^"]+)"/i,
+  ]);
+
+  return {
+    username: displayName,
+    avatarUrl: await proxyImage(toHttps(avatarUrl), 'https://note.com/'),
+  };
+};
+
 const fetchFacebook: ProfileFetcher = async () => {
   const page = await html('https://www.facebook.com/');
   if (!page) return null;
@@ -522,6 +712,12 @@ export const profileFetchers: Record<string, ProfileFetcher> = {
   // Substack
   'substack-article': fetchSubstack,
   'substack-note': fetchSubstack,
+  // note
+  note: fetchNoteProfile,
+  // Brunch Story
+  'brunch-story': fetchBrunchStoryProfile,
+  // Naver Blog
+  'naver-blog': fetchNaverBlogProfile,
   // Facebook
   facebook: fetchFacebook,
   // Okjike

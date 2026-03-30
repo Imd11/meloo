@@ -4,9 +4,9 @@ export const zsxqPostConfig: PlatformConfig = {
   id: 'zsxq-post',
   name: '知识星球动态',
   icon: 'zsxq.png',
-  publishUrl: 'https://wx.zsxq.com/',
+  publishUrl: 'https://wx.zsxq.com/group/',
   cookieDomain: '.zsxq.com',
-  tabReuseUrlPatterns: ['*://wx.zsxq.com/dweb2/index/group/*'],
+  tabReuseUrlPatterns: ['*://wx.zsxq.com/group/*', '*://wx.zsxq.com/dweb2/index/group/*'],
   contentTypes: ['post'],
   selectors: {
     contentArea:

@@ -52,12 +52,11 @@ const LOGO_FILE: Record<string, string> = {
   'baijiahao-article': 'baijiahao',
   'substack-note':  'substack',
   'substack-article': 'substack',
-  medium:           'medium',
-  'naver-blog':     'medium',
-  'brunch-story':   'medium',
-  jianshu:          'jianshu',
+  medium:           'medium.png',
+  'naver-blog':     'naver-blog.svg',
+  'brunch-story':   'brunch-story.svg',
+  note:             'note.svg',
   csdn:             'csdn',
-  penguin:          'penguin',
   sohu:             'sohu',
   sspai:            'sspai',
   wordpress:        'wordpress',
@@ -68,7 +67,8 @@ const logoUrl = (id: string): string | undefined => {
   const file = LOGO_FILE[id];
   if (!file) return undefined;
   // vite-plugin-static-copy copies src/assets/** → dist/assets/
-  return chrome.runtime.getURL(`assets/logos/${file}.png`);
+  const resolvedFile = /\.[a-z0-9]+$/i.test(file) ? file : `${file}.png`;
+  return chrome.runtime.getURL(`assets/logos/${resolvedFile}`);
 };
 
 // ── Sub-components ─────────────────────────────────────────────────────────
@@ -87,7 +87,9 @@ const PlatformLogo: React.FC<{ id: string; name: string }> = ({ id, name }) => {
         style={{
           width: 20, height: 20, borderRadius: 5,
           objectFit: 'contain', flexShrink: 0,
-          background: 'var(--c-surface)',
+          background: id === 'note' ? 'white' : 'var(--c-surface)',
+          border: id === 'note' ? '1px solid var(--c-border)' : 'none',
+          padding: id === 'note' ? 1 : 0,
         }}
       />
     );
