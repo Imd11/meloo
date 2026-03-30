@@ -91,11 +91,11 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
           <div style={{ color: 'var(--c-fg-muted)', flexShrink: 0 }}>
             <LinkIcon />
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)', lineHeight: 1.05 }}>
-              导入文章
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)', lineHeight: 1.05 }}>
+              导入链接
+              </div>
             </div>
-          </div>
         </div>
         <input
           type="url"
@@ -105,7 +105,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
             if (status === 'error') setStatus('idle');
           }}
           onKeyDown={handleKeyDown}
-          placeholder="粘贴文章链接"
+          placeholder="粘贴网页链接"
           style={{
             minWidth: 0,
             width: '100%',

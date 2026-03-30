@@ -69,7 +69,8 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   audioDataUrl,
   onAudioChange,
 }) => {
-  const showTitle = contentType === 'article' || contentType === 'podcast';
+  const showTitle = contentType === 'post' || contentType === 'article' || contentType === 'podcast';
+  const showOptionalPostTitle = contentType === 'post';
   const limit = LIMITS[contentType];
   const currentLength = content.length;
   const nearLimit = currentLength > limit * 0.9;
@@ -505,47 +506,85 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
           <div
             style={{
               display: 'flex',
-              alignItems: 'center',
+              alignItems: showOptionalPostTitle ? 'flex-start' : 'center',
               gap: 12,
               padding: '8px 18px 10px',
               borderBottom: '1px solid var(--c-border-subtle)',
             }}
           >
             <div style={{ minWidth: 0, flex: 1 }}>
-              {showFileNameLabel && (
-                <div
-                  style={{
-                    fontSize: 15,
-                    fontWeight: 600,
-                    color: 'var(--c-fg)',
-                    lineHeight: 1.35,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {activeFileName}
+              {showOptionalPostTitle ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {showFileNameLabel && (
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: 'var(--c-fg-subtle)',
+                        lineHeight: 1.3,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {activeFileName}
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    value={displayTitle}
+                    onChange={(e) => onTitleChange(e.target.value)}
+                    readOnly={reviewReadOnly}
+                    placeholder="可选标题..."
+                    style={{
+                      width: '100%',
+                      padding: 0,
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--c-fg)',
+                      fontSize: 16,
+                      fontWeight: 600,
+                      outline: 'none',
+                      opacity: reviewReadOnly ? 0.92 : 1,
+                    }}
+                  />
                 </div>
-              )}
-              {!showFileNameLabel && (
-                <input
-                  type="text"
-                  value={displayTitle}
-                  onChange={(e) => onTitleChange(e.target.value)}
-                  readOnly={reviewReadOnly}
-                  placeholder="输入标题..."
-                  style={{
-                    width: '100%',
-                    padding: 0,
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--c-fg)',
-                    fontSize: 15,
-                    fontWeight: 600,
-                    outline: 'none',
-                    opacity: reviewReadOnly ? 0.92 : 1,
-                  }}
-                />
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {showFileNameLabel && (
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: 'var(--c-fg-subtle)',
+                        lineHeight: 1.3,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {activeFileName}
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    value={displayTitle}
+                    onChange={(e) => onTitleChange(e.target.value)}
+                    readOnly={reviewReadOnly}
+                    placeholder="输入标题..."
+                    style={{
+                      width: '100%',
+                      padding: 0,
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--c-fg)',
+                      fontSize: 18,
+                      fontWeight: 600,
+                      outline: 'none',
+                      opacity: reviewReadOnly ? 0.92 : 1,
+                    }}
+                  />
+                </div>
               )}
             </div>
             {statusLabel && (

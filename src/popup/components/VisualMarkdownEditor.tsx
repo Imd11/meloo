@@ -920,14 +920,17 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
       <button
         type="button"
         aria-label="Block actions"
+        data-md-handle="true"
         contentEditable={false}
         onMouseDown={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           onHandleMouseDown(block.id);
         }}
         onMouseEnter={() => setIsHandleHovered(true)}
         onMouseLeave={() => setIsHandleHovered(false)}
         onClick={(event) => {
+          event.stopPropagation();
           const rect = event.currentTarget.getBoundingClientRect();
           onHandleClick(block.id, rect);
         }}
@@ -2249,6 +2252,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
     const handleMouseDown = (event: MouseEvent): void => {
       const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-md-handle="true"]')) {
+        return;
+      }
       if (!rootRef.current?.contains(target) || target?.closest('[data-md-floating]')) {
         return;
       }
@@ -2287,7 +2293,9 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent): void => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[data-md-floating]')) return;
+      if (target?.closest('[data-md-floating]') || target?.closest('[data-md-handle="true"]')) {
+        return;
+      }
       setMenuState(null);
       setSlashState(null);
       setPendingMenuBlockId(null);

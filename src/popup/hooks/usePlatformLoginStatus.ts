@@ -14,11 +14,11 @@ const AUTH_COOKIES: Record<string, readonly string[]> = {
   twitter: ['auth_token'],
   xiaohongshu: ['web_session'],
   douban: ['dbcl2'],
-  xueqiu: ['xq_a_token'],
   maimai: ['token'],
   linkedin: ['li_at'],
   okjike: ['sid'],
-  zsxq: ['zsxq_access_token'],
+  'zsxq-post': ['zsxq_access_token'],
+  'zsxq-article': ['zsxq_access_token'],
   toutiao: ['sso_uid_tt'],
   'juejin-post': ['sessionid'],
   xiaoheihe: ['heybox_id'],
@@ -27,19 +27,16 @@ const AUTH_COOKIES: Record<string, readonly string[]> = {
   bluesky: ['__session'],
   reddit: ['reddit_session'],
   instagram: ['ds_user_id'],
-  channels: ['wxuin'],           // 视频号
   'wechat-post': ['data_bizuin'], // 微信公众号(图文)
-  'zhihu-thought': ['z_c0'],    // 知乎·想法（同 zhihu 域）
-  douyin: ['sessionid'],         // 抖音
-  kuaishou: ['userId'],          // 快手
   'bilibili-post': ['SESSDATA'], // B站动态（同 bilibili 域）
   // ── 文章平台 ──────────────────────────────────────────────────
   wechat: ['data_bizuin'],
   zhihu: ['z_c0'],
-  baijiahao: ['BDUSS'],
+  'baijiahao-post': ['BDUSS'],
+  'baijiahao-article': ['BDUSS'],
   bilibili: ['SESSDATA'],
-  dedao: ['_d_token'],
-  substack: ['substack.sid'],
+  'substack-note': ['substack.sid'],
+  'substack-article': ['substack.sid'],
   note: ['note_session_v5'],
   'juejin-article': ['sessionid'],
   medium: ['uid'],               // Medium
@@ -47,26 +44,10 @@ const AUTH_COOKIES: Record<string, readonly string[]> = {
   csdn: ['UserToken'],           // CSDN
   'toutiao-article': ['sso_uid_tt'],
   penguin: ['uin'],              // 企鹅号（QQ 平台）
-  netease: ['unb'],              // 网易号
   sohu: ['SUP'],                 // 搜狐号
   'weibo-article': ['SUB'],      // 微博文章（同 weibo 域）
-  tonghuashun: ['v'],            // 同花顺
-  caifuhao: ['uidal'],           // 财富号（东方财富）
-  '51cto': ['rememberMe'],       // 51CTO
-  infoq: ['infoq_user_id'],      // InfoQ
-  segmentfault: ['PHPSESSID'],   // 思否
-  oschina: ['oscid'],            // OSChina 开源中国
-  aliyun: ['login_aliyunid_ticket'], // 阿里云开发者
   sspai: ['jwt-token'],          // 少数派
-  woshipm: ['auth_uid'],         // 人人都是产品经理
-  smzdm: ['smzdm_user_id'],      // 什么值得买
   wordpress: ['wordpress_logged_in'], // WordPress.com
-  meipian: ['token'],            // 美篇
-  yidianzixun: ['uid'],          // 一点资讯
-  dayuhao: ['_tbwind'],          // 大鱼号（UC）
-  kuaichuanhao: ['sessionid'],   // 快传号
-  dingdianhao: ['sessionid'],    // 顶端号
-  chejia: ['UID'],               // 车家号（汽车之家）
 };
 
 /**

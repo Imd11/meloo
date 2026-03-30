@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
-import type { ContentType, PlatformConfig } from '@/shared/types';
+import type { PlatformConfig } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
 
-export const usePlatforms = (contentType: ContentType): PlatformConfig[] =>
+export const usePlatforms = (): PlatformConfig[] =>
   useMemo(
-    () => allPlatformConfigs.filter((c) => c.contentTypes.includes(contentType)),
-    [contentType]
+    () => allPlatformConfigs,
+    []
   );

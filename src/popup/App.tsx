@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
 import { Mascot } from './components/Mascot';
-import { TabSwitcher } from './components/TabSwitcher';
 import { ContentEditor } from './components/ContentEditor';
 import { ArticleImporter } from './components/ArticleImporter';
 import { PlatformGrid } from './components/PlatformGrid';
@@ -156,11 +155,66 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
 // ── App ───────────────────────────────────────────────────────────────────
 
 const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/meloo-icon-48.png');
-const normalizeContentType = (type: ContentType): ContentType =>
-  type === 'podcast' ? 'article' : type;
+const EDITOR_CONTENT_TYPE: ContentType = 'article';
+const SPLIT_PLATFORM_VARIANTS: Record<
+  string,
+  { post: string; article: string }
+> = {
+  zsxq: { post: 'zsxq-post', article: 'zsxq-article' },
+  baijiahao: { post: 'baijiahao-post', article: 'baijiahao-article' },
+  substack: { post: 'substack-note', article: 'substack-article' },
+};
+
+const normalizeLegacyPlatformIds = (
+  platformIds: readonly string[],
+  draftContentType: ContentType,
+): string[] => {
+  const normalizedContentType = draftContentType === 'post' ? 'post' : 'article';
+  const knownIds = new Set(allPlatformConfigs.map((platform) => platform.id));
+
+  return Array.from(
+    new Set(
+      platformIds
+        .map((platformId) => {
+          const splitVariants = SPLIT_PLATFORM_VARIANTS[platformId];
+          if (splitVariants) return splitVariants[normalizedContentType];
+          return knownIds.has(platformId) ? platformId : null;
+        })
+        .filter((platformId): platformId is string => Boolean(platformId)),
+    ),
+  );
+};
+
+const normalizeLegacyTargets = (
+  selectedTargets: Record<string, PlatformTargetSelection>,
+  draftContentType: ContentType,
+): Record<string, PlatformTargetSelection> => {
+  const normalizedContentType = draftContentType === 'post' ? 'post' : 'article';
+  const knownIds = new Set(allPlatformConfigs.map((platform) => platform.id));
+
+  return Object.fromEntries(
+    Object.entries(selectedTargets).flatMap(([platformId, target]) => {
+      const splitVariants = SPLIT_PLATFORM_VARIANTS[platformId];
+      if (splitVariants) {
+        return [[splitVariants[normalizedContentType], target] as const];
+      }
+      if (knownIds.has(platformId)) {
+        return [[platformId, target] as const];
+      }
+      return [];
+    }),
+  );
+};
+
+const getPlatformJobContentType = (platformId: string): ContentType => {
+  const config = allPlatformConfigs.find((platform) => platform.id === platformId);
+  if (!config) return 'article';
+  if (config.contentTypes.includes('post')) return 'post';
+  if (config.contentTypes.includes('podcast')) return 'podcast';
+  return 'article';
+};
 
 export const App: React.FC = () => {
-  const [contentType, setContentType] = useState<ContentType>('post');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [coverImageDataUrl, setCoverImageDataUrl] = useState<string | undefined>();
@@ -173,13 +227,6 @@ export const App: React.FC = () => {
     approval: AgentApprovalRequest;
     resolve: (status: 'accepted' | 'rejected') => Promise<void> | void;
   } | null>(null);
-  const visibleTargetPlatformIds = useMemo(
-    () =>
-      allPlatformConfigs
-        .filter((platform) => platform.contentTypes.includes(contentType) && platform.targetSelection)
-        .map((platform) => platform.id),
-    [contentType],
-  );
 
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const editorScroll = useAutoHideScrollbar();
@@ -190,7 +237,6 @@ export const App: React.FC = () => {
   const selectedPlatformsRef = useRef(selectedPlatforms);
   const activeFileRef = useRef<FileEntry | null>(null);
   const autoPublishRef = useRef(autoPublish);
-  const contentTypeRef = useRef(contentType);
 
   const {
     dirHandle, files, folders, activeFile, currentFile, fileSyncState, permState,
@@ -202,7 +248,6 @@ export const App: React.FC = () => {
     onExternalChange: (newContent, fileTitle) => {
       setContent(newContent);
       if (fileTitle) setTitle(fileTitle);
-      setContentType('article');
     },
   });
 
@@ -224,13 +269,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setSelectedTargets((prev) => {
-      const keepIds = new Set([...selectedPlatforms, ...visibleTargetPlatformIds]);
+      const keepIds = new Set(selectedPlatforms);
       const next = Object.fromEntries(
         Object.entries(prev).filter(([platformId]) => keepIds.has(platformId)),
       ) as Record<string, PlatformTargetSelection>;
       return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
-  }, [selectedPlatforms, visibleTargetPlatformIds]);
+  }, [selectedPlatforms]);
 
   useEffect(() => {
     activeFileRef.current = activeFile;
@@ -240,12 +285,8 @@ export const App: React.FC = () => {
     autoPublishRef.current = autoPublish;
   }, [autoPublish]);
 
-  useEffect(() => {
-    contentTypeRef.current = contentType;
-  }, [contentType]);
-
   useDraftAutoSave({
-    contentType,
+    contentType: EDITOR_CONTENT_TYPE,
     title,
     content,
     coverImageDataUrl,
@@ -256,24 +297,26 @@ export const App: React.FC = () => {
     enabled: activeFile === null,
   });
   useDraftRestore({
-    setContentType: (nextType) => {
-      setContentType(normalizeContentType(nextType));
-    },
+    setContentType: () => {},
     setTitle,
     setContent,
     setCoverImageDataUrl,
     setImageDataUrls,
     setAudioDataUrl,
-    setSelectedPlatforms,
-    setSelectedTargets,
+    setSelectedPlatforms: (platformIds, draftContentType) => {
+      setSelectedPlatforms(normalizeLegacyPlatformIds(platformIds, draftContentType));
+    },
+    setSelectedTargets: (targets, draftContentType) => {
+      setSelectedTargets(normalizeLegacyTargets(targets, draftContentType));
+    },
   });
 
   const { syncing, statuses, startSync } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
   const userProfiles = useUserProfiles(loginStatuses);
   const targetFetchPlatformIds = useMemo(
-    () => Array.from(new Set([...selectedPlatforms, ...visibleTargetPlatformIds])),
-    [selectedPlatforms, visibleTargetPlatformIds],
+    () => Array.from(new Set(selectedPlatforms)),
+    [selectedPlatforms],
   );
   const { targetOptions, loadingTargets } = usePlatformTargets(loginStatuses, targetFetchPlatformIds);
 
@@ -282,7 +325,7 @@ export const App: React.FC = () => {
       let changed = false;
       const next = { ...prev };
 
-      visibleTargetPlatformIds.forEach((platformId) => {
+      selectedPlatforms.forEach((platformId) => {
         const config = allPlatformConfigs.find((platform) => platform.id === platformId);
         if (!config?.targetSelection?.required) return;
 
@@ -299,7 +342,7 @@ export const App: React.FC = () => {
 
       return changed ? next : prev;
     });
-  }, [targetOptions, visibleTargetPlatformIds]);
+  }, [targetOptions, selectedPlatforms]);
 
   const requiredTargetPlatformIds = selectedPlatforms.filter((platformId) => {
     const config = allPlatformConfigs.find((platform) => platform.id === platformId);
@@ -351,17 +394,30 @@ export const App: React.FC = () => {
     void openFile(entry, { title, content });
   };
 
-  const handleSync = () => {
-    startSync({
-      id: crypto.randomUUID(), contentType,
-      title: title || undefined, content,
+  const handleSync = async () => {
+    const groupedPlatformIds = selectedPlatforms.reduce<Record<string, string[]>>((groups, platformId) => {
+      const groupContentType = getPlatformJobContentType(platformId);
+      const key = groupContentType;
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(platformId);
+      return groups;
+    }, {});
+
+    const jobs = Object.entries(groupedPlatformIds).map(([groupContentType, platformIds]) => ({
+      id: crypto.randomUUID(),
+      contentType: groupContentType as ContentType,
+      title: title || undefined,
+      content,
       coverImageDataUrl,
-      imageDataUrls, audioDataUrl,
-      platformIds: selectedPlatforms,
+      imageDataUrls,
+      audioDataUrl,
+      platformIds,
       targets: selectedTargets,
       autoPublish,
-    });
-    void clearDraft();
+    }));
+
+    await startSync(jobs);
+    await clearDraft();
   };
 
   const patchChatSessionsForApproval = async (
@@ -638,20 +694,16 @@ export const App: React.FC = () => {
             </p>
           </div>
 
-          <TabSwitcher value={contentType} onChange={setContentType} />
-
-          {contentType === 'article' && (
-            <ArticleImporter
-              onClear={() => { setTitle(''); setContent(''); }}
-              onImport={(importedTitle, importedContent) => {
-                setTitle(importedTitle);
-                setContent(importedContent);
-              }}
-            />
-          )}
+          <ArticleImporter
+            onClear={() => { setTitle(''); setContent(''); }}
+            onImport={(importedTitle, importedContent) => {
+              setTitle(importedTitle);
+              setContent(importedContent);
+            }}
+          />
 
           <ContentEditor
-            contentType={contentType} title={title} onTitleChange={handleEditorTitleChange}
+            contentType={EDITOR_CONTENT_TYPE} title={title} onTitleChange={handleEditorTitleChange}
             content={content} onContentChange={handleEditorContentChange}
             activeFileName={currentFile?.name}
             fileSyncState={activeFile ? fileSyncState : 'idle'}
@@ -744,7 +796,7 @@ export const App: React.FC = () => {
               style={{ flex: 1, overflowY: 'auto', padding: 16, scrollbarGutter: 'stable' }}
             >
               <PlatformGrid
-                contentType={contentType} selected={selectedPlatforms}
+                selected={selectedPlatforms}
                 onChange={setSelectedPlatforms} loginStatuses={loginStatuses}
                 userProfiles={userProfiles}
                 selectedTargets={selectedTargets}
@@ -765,10 +817,12 @@ export const App: React.FC = () => {
           </div>
 
           {/* Sync status + button — always visible outside the card */}
-          {syncing && <SyncStatus statuses={statuses} />}
+          {statuses.size > 0 && <SyncStatus statuses={statuses} />}
 
           <button
-            onClick={handleSync}
+            onClick={() => {
+              void handleSync();
+            }}
             disabled={!canSync}
             style={{
               flexShrink: 0, width: '100%', padding: '13px 0', borderRadius: 10,
@@ -810,7 +864,7 @@ export const App: React.FC = () => {
         </div>
       </main>
       <Mascot appContext={{
-        contentType,
+        contentType: EDITOR_CONTENT_TYPE,
         title,
         content,
         files,
@@ -838,12 +892,12 @@ export const App: React.FC = () => {
             void deleteFile(entry);
           }
         },
-        onSetContentType: (nextType) => {
-          setContentType(normalizeContentType(nextType));
-        },
+        onSetContentType: () => {},
         onSelectPlatforms: setSelectedPlatforms,
         onToggleAutoPublish: setAutoPublish,
-        onTriggerSync: handleSync,
+        onTriggerSync: () => {
+          void handleSync();
+        },
         onStageContentReview: (approval, resolve) => {
           setStagedContentReview({ approval, resolve });
         },
@@ -853,7 +907,7 @@ export const App: React.FC = () => {
           );
         },
         getCurrentState: () => ({
-          contentType: contentTypeRef.current,
+          contentType: EDITOR_CONTENT_TYPE,
           title: titleRef.current,
           content: contentRef.current,
           files: filesRef.current,

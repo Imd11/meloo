@@ -98,23 +98,6 @@ const fetchJuejin: ProfileFetcher = async () => {
   };
 };
 
-const fetchXueqiu: ProfileFetcher = async () => {
-  // user_timeline response nests user info under .user; support both shapes for safety
-  const data = await json(
-    'https://xueqiu.com/v4/statuses/user_timeline.json?page=1&count=1',
-  ) as {
-    user?: { screen_name?: string; profile_image_url?: string };
-    screen_name?: string; profile_image_url?: string;
-  } | null;
-  const screenName = data?.user?.screen_name ?? data?.screen_name;
-  const profileImageUrl = data?.user?.profile_image_url ?? data?.profile_image_url;
-  if (!screenName) return null;
-  return {
-    username: screenName,
-    avatarUrl: await proxyImage(toHttps(profileImageUrl), 'https://xueqiu.com/'),
-  };
-};
-
 const fetchWeibo: ProfileFetcher = async () => {
   // .weibo.com cookies (SUB) are sent to weibo.com but NOT to m.weibo.cn (different TLD).
   // Fetch weibo.com homepage and extract uid from $CONFIG bootstrap data.
@@ -509,14 +492,11 @@ export const profileFetchers: Record<string, ProfileFetcher> = {
   'bilibili-post': fetchBilibili,
   // Zhihu (专栏 + 想法 share same account)
   zhihu: fetchZhihu,
-  'zhihu-thought': fetchZhihu,
   // Reddit
   reddit: fetchReddit,
   // Juejin (沸点 + 文章 share same account)
   'juejin-post': fetchJuejin,
   'juejin-article': fetchJuejin,
-  // Xueqiu
-  xueqiu: fetchXueqiu,
   // Weibo (微博 + 文章 share same account)
   weibo: fetchWeibo,
   'weibo-article': fetchWeibo,
@@ -534,18 +514,21 @@ export const profileFetchers: Record<string, ProfileFetcher> = {
   // WeChat Official Account
   wechat: fetchWechat,
   // Baijiahao
-  baijiahao: fetchBaijiahao,
+  'baijiahao-article': fetchBaijiahao,
+  'baijiahao-post': fetchBaijiahao,
   // Instagram + Threads (same Meta account)
   instagram: fetchInstagram,
   threads: fetchInstagram,
   // Substack
-  substack: fetchSubstack,
+  'substack-article': fetchSubstack,
+  'substack-note': fetchSubstack,
   // Facebook
   facebook: fetchFacebook,
   // Okjike
   okjike: fetchOkjike,
   // Zsxq
-  zsxq: fetchZsxq,
+  'zsxq-article': fetchZsxq,
+  'zsxq-post': fetchZsxq,
   // Xiaoheihe
   xiaoheihe: fetchXiaoheihe,
   // Maimai

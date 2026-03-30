@@ -15,6 +15,10 @@ import { appendSyncRecord } from '@/shared/storage';
 const tracker = new StatusTracker();
 let cancelled = false;
 export const getTracker = (): StatusTracker => tracker;
+type MainWorldArticleFillResult = {
+  titleFilled: boolean;
+  bodyFilled: boolean;
+};
 
 const jobHasMedia = (job: SyncJob): boolean =>
   Boolean(job.coverImageDataUrl || job.audioDataUrl || job.imageDataUrls.length > 0);
@@ -61,12 +65,25 @@ const getPlatformTextContent = (
   return rawContent;
 };
 
+const isZsxqPostPlatform = (platformId: string): boolean => platformId === 'zsxq-post';
+const isZsxqArticlePlatform = (platformId: string): boolean => platformId === 'zsxq-article';
+const isZsxqPlatform = (platformId: string): boolean =>
+  isZsxqPostPlatform(platformId) || isZsxqArticlePlatform(platformId);
+
+const isBaijiahaoPostPlatform = (platformId: string): boolean => platformId === 'baijiahao-post';
+const isBaijiahaoArticlePlatform = (platformId: string): boolean => platformId === 'baijiahao-article';
+
+const isSubstackNotePlatform = (platformId: string): boolean => platformId === 'substack-note';
+const isSubstackArticlePlatform = (platformId: string): boolean => platformId === 'substack-article';
+const isSubstackPlatform = (platformId: string): boolean =>
+  isSubstackNotePlatform(platformId) || isSubstackArticlePlatform(platformId);
+
 const shouldAttemptInternalApiFirst = (config: PlatformConfig, job: SyncJob): boolean => {
   const mode = config.execution?.mode;
   if (!mode || mode === 'dom') return false;
-  if (!job.autoPublish) return false;
   const internalApi = config.execution?.internalApi;
   if (!internalApi) return false;
+  if (!job.autoPublish) return false;
   if (jobHasMedia(job) && !internalApi.supportsImages) return false;
   return true;
 };
@@ -120,6 +137,7 @@ const executeMainWorldWithRetry = async <T>(
   return undefined;
 };
 
+
 const injectContentScriptWithRetry = async (
   tabId: number,
   retries = 2,
@@ -165,6 +183,147 @@ const ensureAvailableTab = async (
   }
 
   return openTabAndWait(config.publishUrl, false, config.tabReuseUrlPatterns);
+};
+
+const navigateTabWithRecovery = async (
+  tabId: number | undefined,
+  url: string,
+  config: PlatformConfig,
+  loadTimeoutMs = 8_000,
+): Promise<number> => {
+  let resolvedTabId = await ensureAvailableTab(tabId, config);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await chrome.tabs.update(resolvedTabId, { url });
+      try {
+        await waitForTabLoadComplete(resolvedTabId, loadTimeoutMs);
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+      return resolvedTabId;
+    } catch (error) {
+      if (!isTransientFrameError(error) || attempt === 1) {
+        throw error;
+      }
+      resolvedTabId = await ensureAvailableTab(undefined, config);
+    }
+  }
+
+  return resolvedTabId;
+};
+
+const RESERVED_NAVER_BLOG_PATHS = new Set([
+  '',
+  'PostWriteForm.naver',
+  'PostList.naver',
+  'BlogHome.naver',
+  'MyBlog.naver',
+  'SectionPostView.naver',
+  'ProxyBlog.naver',
+  'GoBlog.naver',
+  'GoBlogWrite.naver',
+  'blogpeople',
+]);
+
+const sanitizeNaverBlogId = (value?: string | null): string | undefined => {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return undefined;
+  if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return undefined;
+  if (RESERVED_NAVER_BLOG_PATHS.has(trimmed)) return undefined;
+  return trimmed;
+};
+
+const buildNaverBlogWriteUrl = (blogId: string): string =>
+  `https://blog.naver.com/${encodeURIComponent(blogId)}/postwrite`;
+
+const scoreNaverBlogTab = (url?: string): number => {
+  if (!url) return -1;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'blog.naver.com') {
+      const pathname = parsed.pathname.replace(/^\/+/, '');
+      if (/^[A-Za-z0-9._-]+\/postwrite$/i.test(pathname)) return 5;
+      if (/^[A-Za-z0-9._-]+\/?$/i.test(pathname)) return 4;
+      if (/^PostWriteForm\.naver$/i.test(pathname) && parsed.searchParams.get('blogId')) return 3;
+      return 1;
+    }
+    if (host.endsWith('.blog.me')) return 2;
+  } catch {
+    return -1;
+  }
+  return -1;
+};
+
+const extractNaverBlogIdFromUrl = (rawUrl?: string): string | undefined => {
+  if (!rawUrl) return undefined;
+
+  try {
+    const url = new URL(rawUrl);
+    const fromQuery = sanitizeNaverBlogId(url.searchParams.get('blogId'));
+    if (fromQuery) return fromQuery;
+
+    const host = url.hostname.toLowerCase();
+    if (host === 'blog.naver.com') {
+      const firstSegment = sanitizeNaverBlogId(
+        decodeURIComponent(url.pathname.replace(/^\/+/, '').split('/')[0] ?? ''),
+      );
+      if (firstSegment) return firstSegment;
+    }
+
+    if (host.endsWith('.blog.me')) {
+      const subdomain = sanitizeNaverBlogId(host.replace(/\.blog\.me$/i, ''));
+      if (subdomain) return subdomain;
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+};
+
+const resolveNaverBlogWriteUrl = async (tabId: number): Promise<string | undefined> => {
+  const currentTab = await chrome.tabs.get(tabId).catch(() => null);
+  const directCurrentId = extractNaverBlogIdFromUrl(currentTab?.url);
+  if (directCurrentId) {
+    return buildNaverBlogWriteUrl(directCurrentId);
+  }
+
+  const candidateTabs = await chrome.tabs.query({
+    url: ['*://blog.naver.com/*', '*://*.blog.me/*'],
+  });
+
+  const sortedCandidateTabs = [...candidateTabs].sort(
+    (left, right) => scoreNaverBlogTab(right.url) - scoreNaverBlogTab(left.url),
+  );
+
+  for (const tab of sortedCandidateTabs) {
+    const blogId = extractNaverBlogIdFromUrl(tab.url);
+    if (!blogId) continue;
+    return buildNaverBlogWriteUrl(blogId);
+  }
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 6_000) {
+    try {
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        func: mainWorldExtractNaverBlogId,
+      });
+      const blogId = sanitizeNaverBlogId(typeof result?.result === 'string' ? result.result : '');
+      if (blogId) {
+        return buildNaverBlogWriteUrl(blogId);
+      }
+    } catch {
+      // Ignore extraction failures and keep polling while the page settles.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  return undefined;
 };
 
 const isSubstackAuthorHost = (url?: string): boolean => {
@@ -273,15 +432,43 @@ const maybeResolveUrl = async (
   config: PlatformConfig,
   tabId: number,
 ): Promise<void> => {
+  if (config.id === 'naver-blog') {
+    const naverWriteUrl = await resolveNaverBlogWriteUrl(tabId);
+    if (naverWriteUrl) {
+      await chrome.tabs.update(tabId, { url: naverWriteUrl });
+      await new Promise<void>((resolve) => {
+        const listener = (updatedId: number, info: chrome.tabs.TabChangeInfo) => {
+          if (updatedId === tabId && info.status === 'complete') {
+            chrome.tabs.onUpdated.removeListener(listener);
+            resolve();
+          }
+        };
+        chrome.tabs.onUpdated.addListener(listener);
+      });
+      return;
+    }
+  }
+
   const resolver = config.publishUrlResolver;
   if (!resolver) return;
 
-  const tab = await chrome.tabs.get(tabId);
-  const currentUrl = tab.url ?? '';
-  const match = currentUrl.match(new RegExp(resolver.urlPattern));
+  const pattern = new RegExp(resolver.urlPattern);
+  const start = Date.now();
+  let match: RegExpMatchArray | null = null;
+
+  while (Date.now() - start < 8_000) {
+    const tab = await chrome.tabs.get(tabId);
+    const currentUrl = tab.url ?? '';
+    match = currentUrl.match(pattern);
+    if (match?.[1]) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
   if (!match?.[1]) return; // can't resolve — stay on current page
 
-  const finalUrl = resolver.urlTemplate.replace('{value}', match[1]);
+  const finalUrl = resolver.urlTemplate
+    .replace('{value}', match[1])
+    .replace('{timestamp}', String(Date.now()));
   await chrome.tabs.update(tabId, { url: finalUrl });
   // Wait for the second navigation to complete
   await new Promise<void>((resolve) => {
@@ -293,6 +480,102 @@ const maybeResolveUrl = async (
     };
     chrome.tabs.onUpdated.addListener(listener);
   });
+};
+
+function mainWorldExtractNaverBlogId(): string | null {
+  const reserved = new Set([
+    '',
+    'PostWriteForm.naver',
+    'PostList.naver',
+    'BlogHome.naver',
+    'MyBlog.naver',
+    'SectionPostView.naver',
+    'ProxyBlog.naver',
+    'GoBlog.naver',
+    'GoBlogWrite.naver',
+    'blogpeople',
+  ]);
+
+  const sanitize = (value?: string | null): string | null => {
+    const trimmed = (value ?? '').trim();
+    if (!trimmed) return null;
+    if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return null;
+    if (reserved.has(trimmed)) return null;
+    return trimmed;
+  };
+
+  const extractFromUrl = (rawUrl?: string | null): string | null => {
+    if (!rawUrl) return null;
+    try {
+      const url = new URL(rawUrl, location.href);
+      const fromQuery = sanitize(url.searchParams.get('blogId'));
+      if (fromQuery) return fromQuery;
+
+      const host = url.hostname.toLowerCase();
+      if (host === 'blog.naver.com') {
+        return sanitize(decodeURIComponent(url.pathname.replace(/^\/+/, '').split('/')[0] ?? ''));
+      }
+
+      if (host.endsWith('.blog.me')) {
+        return sanitize(host.replace(/\.blog\.me$/i, ''));
+      }
+    } catch {
+      return null;
+    }
+
+    return null;
+  };
+
+  const direct = extractFromUrl(location.href);
+  if (direct) return direct;
+
+  const hrefCandidates = Array.from(document.querySelectorAll('a[href]'))
+    .map((el) => el.getAttribute('href'))
+    .filter((href): href is string => Boolean(href));
+
+  const attributeCandidates = Array.from(document.querySelectorAll('[href], [data-url], [data-href], [onclick]'))
+    .flatMap((el) => [
+      el.getAttribute('href'),
+      el.getAttribute('data-url'),
+      el.getAttribute('data-href'),
+      el.getAttribute('onclick'),
+    ])
+    .filter((value): value is string => Boolean(value));
+
+  for (const href of [...hrefCandidates, ...attributeCandidates]) {
+    const extracted = extractFromUrl(href);
+    if (extracted) return extracted;
+  }
+
+  const html = document.documentElement?.innerHTML ?? '';
+  const patterns = [
+    /[?&]blogId=([A-Za-z0-9._-]+)/i,
+    /https?:\/\/blog\.naver\.com\/([A-Za-z0-9._-]+)\/postwrite/i,
+    /https?:\/\/blog\.naver\.com\/([A-Za-z0-9._-]+)/i,
+    /https?:\/\/([A-Za-z0-9._-]+)\.blog\.me\//i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    const extracted = sanitize(match?.[1]);
+    if (extracted) return extracted;
+  }
+
+  return null;
+}
+
+const normalizeMediumEditorUrl = async (platformId: string, tabId: number): Promise<void> => {
+  if (platformId !== 'medium') return;
+
+  const tab = await chrome.tabs.get(tabId);
+  const currentUrl = tab.url ?? '';
+  if (!/^https:\/\/medium\.com\/new-story/i.test(currentUrl)) return;
+
+  const url = new URL(currentUrl);
+  if (!url.search && !url.hash) return;
+
+  await chrome.tabs.update(tabId, { url: 'https://medium.com/new-story' });
+  await waitForTabLoadComplete(tabId, 10_000);
 };
 
 type InternalPublishResult =
@@ -567,6 +850,13 @@ const syncOnePlatformWithTab = async (
 
       const internalResult = await tryInternalPublish(platformId, config, job, tabId);
       if (internalResult.status === 'success') {
+        if (tabId && internalResult.url) {
+          try {
+            await chrome.tabs.update(tabId, { url: internalResult.url });
+          } catch {
+            // Ignore navigation failures; sync status still reflects publish outcome.
+          }
+        }
         tracker.update(platformId, { state: 'success', url: internalResult.url });
         broadcastStatus(platformId);
         return;
@@ -641,6 +931,7 @@ const syncOnePlatformWithTab = async (
     // to reach status 'complete'. mainWorldFillField already polls for the element.
     await activateTabAndFocusWindow(tabId);
     await maybeResolveUrl(config, tabId);
+    await normalizeMediumEditorUrl(platformId, tabId);
 
     if (cancelled) return;
 
@@ -649,9 +940,79 @@ const syncOnePlatformWithTab = async (
 
     const platformContent = getPlatformTextContent(platformId, job.content, job.contentType);
     const textToFill = platformContent.slice(0, config.limits.textLength);
+    const titleToFill =
+      platformId === 'reddit'
+        ? (((job.title ?? '').trim()) || textToFill.split('\n').find((line) => line.trim()) || '').slice(0, 300).trim()
+        : job.title;
+    const shouldPasteMarkdown = (
+      platformId === 'note' ||
+      platformId === 'toutiao-article' ||
+      platformId === 'weibo-article' ||
+      platformId === 'sohu' ||
+      platformId === 'wechat' ||
+      platformId === 'zhihu' ||
+      platformId === 'bilibili' ||
+      platformId === 'brunch-story' ||
+      isBaijiahaoArticlePlatform(platformId) ||
+      platformId === 'csdn' ||
+      platformId === 'wordpress' ||
+      isZsxqArticlePlatform(platformId)
+    ) && config.steps.includes('fillContent') && textToFill;
+    const noteHtmlToFill = shouldPasteMarkdown
+      ? String(marked.parse(textToFill))
+      : '';
     const selectedTarget = job.targets?.[platformId];
 
-    if ((platformId === 'reddit' || platformId === 'zsxq') && config.targetSelection?.required && !selectedTarget?.id) {
+    if (
+      job.contentType === 'post' &&
+      (platformId === 'wechat-post' || platformId === 'xiaohongshu' || platformId === 'instagram') &&
+      job.imageDataUrls.length === 0
+    ) {
+      tracker.update(platformId, { state: 'failed', error: '该平台的图文动态必须先上传至少一张图片' });
+      broadcastStatus(platformId);
+      return;
+    }
+
+    let currentTabUrl = (await chrome.tabs.get(tabId).catch(() => null))?.url ?? '';
+
+    if (
+      platformId === 'bilibili' &&
+      !/^https:\/\/member\.bilibili\.com\/platform\/upload\/text\/new-edit(?:[/?#]|$)/i.test(currentTabUrl)
+    ) {
+      tabId = await navigateTabWithRecovery(
+        tabId,
+        'https://member.bilibili.com/platform/upload/text/new-edit',
+        config,
+        12_000,
+      );
+      await activateTabAndFocusWindow(tabId);
+      currentTabUrl = (await chrome.tabs.get(tabId).catch(() => null))?.url ?? '';
+    }
+
+    if (
+      isBaijiahaoArticlePlatform(platformId) && (
+        !/^https:\/\/baijiahao\.baidu\.com\/builder\/rc\/edit(?:\?|$)/i.test(currentTabUrl) ||
+        !/[?&]type=news(?:&|$)/i.test(currentTabUrl)
+      )
+    ) {
+      tabId = await navigateTabWithRecovery(
+        tabId,
+        'https://baijiahao.baidu.com/builder/rc/edit?type=news',
+        config,
+        12_000,
+      );
+      await activateTabAndFocusWindow(tabId);
+      currentTabUrl = (await chrome.tabs.get(tabId).catch(() => null))?.url ?? '';
+    }
+
+    const canReuseCurrentTargetPage =
+      (platformId === 'reddit' && /^https:\/\/www\.reddit\.com\/r\/[^/]+\/submit/i.test(currentTabUrl)) ||
+      (isZsxqPlatform(platformId) && (
+        (isZsxqPostPlatform(platformId) && /^https:\/\/wx\.zsxq\.com\/dweb2\/index\/group\/[^/?#]+/i.test(currentTabUrl)) ||
+        (isZsxqArticlePlatform(platformId) && /^https:\/\/wx\.zsxq\.com\/article\?groupId=/i.test(currentTabUrl))
+      ));
+
+    if ((platformId === 'reddit' || isZsxqPlatform(platformId)) && config.targetSelection?.required && !selectedTarget?.id && !canReuseCurrentTargetPage) {
       tracker.update(platformId, {
         state: 'failed',
         error: platformId === 'reddit' ? '请先选择 subreddit' : '请先选择知识星球目标',
@@ -670,8 +1031,11 @@ const syncOnePlatformWithTab = async (
       await activateTabAndFocusWindow(tabId);
     }
 
-    if (platformId === 'zsxq' && selectedTarget?.id) {
-      await chrome.tabs.update(tabId, { url: `https://wx.zsxq.com/dweb2/index/group/${encodeURIComponent(selectedTarget.id)}` });
+    if (isZsxqPlatform(platformId) && selectedTarget?.id) {
+      const targetUrl = isZsxqArticlePlatform(platformId)
+        ? `https://wx.zsxq.com/article?groupId=${encodeURIComponent(selectedTarget.id)}`
+        : `https://wx.zsxq.com/dweb2/index/group/${encodeURIComponent(selectedTarget.id)}`;
+      await chrome.tabs.update(tabId, { url: targetUrl });
       try {
         await waitForTabLoadComplete(tabId, 8_000);
       } catch {
@@ -680,8 +1044,196 @@ const syncOnePlatformWithTab = async (
       await activateTabAndFocusWindow(tabId);
     }
 
-    if (platformId === 'substack') {
-      if (job.contentType === 'article') {
+    if (platformId === 'xiaohongshu') {
+      const ready = await runMainWorld<boolean>(
+        mainWorldOpenXiaohongshuTextImagePost,
+        [config.waitCondition?.timeoutMs ?? 8_000],
+      );
+      if (ready !== true) {
+        tracker.update(platformId, { state: 'failed', error: '未打开小红书文字配图页' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      const limitedImages = [...job.imageDataUrls].slice(0, config.limits.imageCount ?? job.imageDataUrls.length);
+
+      let uploadResult = await runMainWorld<boolean>(
+        mainWorldInjectFilesToInput,
+        [config.selectors.imageUpload ?? 'input[type="file"]', limitedImages, 'image', 'png', 3_500],
+      );
+
+      if (uploadResult !== true) {
+        uploadResult = await runMainWorld<boolean>(
+          mainWorldInjectFilesToInput,
+          ['input[type="file"]', limitedImages, 'image', 'png', 5_000],
+        );
+      }
+
+      if (uploadResult !== true) {
+        tracker.update(platformId, { state: 'failed', error: '小红书图片上传入口未就绪' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      if (textToFill) {
+        const fillResult = await runMainWorld<boolean>(
+          mainWorldFillField,
+          [config.selectors.contentArea, textToFill, config.waitCondition?.timeoutMs ?? 8_000],
+        );
+
+        if (fillResult !== true) {
+          tracker.update(platformId, { state: 'failed', error: '未找到小红书正文输入框' });
+          broadcastStatus(platformId);
+          return;
+        }
+      }
+
+      if (!job.autoPublish) {
+        tracker.update(platformId, { state: 'success' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      const submitTriggered = await runMainWorld<boolean>(
+        mainWorldClickWhenEnabled,
+        [config.selectors.submitButton, 8_000, config.selectors.contentArea],
+      );
+
+      if (submitTriggered !== true) {
+        tracker.update(platformId, { state: 'failed', error: '未找到小红书可发布按钮' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      const confirmed = await waitForPublishConfirmation(
+        tabId,
+        config,
+        textToFill,
+        config.successTimeoutMs ?? 15_000,
+      );
+      if (confirmed) {
+        await closeTab(tabId);
+        tracker.update(platformId, { state: 'success' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      tracker.update(platformId, { state: 'failed', error: '小红书已尝试发布，但未确认结果' });
+      broadcastStatus(platformId);
+      return;
+    }
+
+    if (platformId === 'wechat-post') {
+      const fillResult = await runMainWorld<{ titleFilled: boolean; bodyFilled: boolean }>(
+        mainWorldFillWechatPostEditor,
+        [titleToFill ?? '', textToFill, config.waitCondition?.timeoutMs ?? 15_000],
+      );
+
+      if (!fillResult?.bodyFilled) {
+        tracker.update(platformId, { state: 'failed', error: '未找到微信公众号贴图正文输入区' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      if ((titleToFill ?? '').trim() && !fillResult.titleFilled) {
+        tracker.update(platformId, { state: 'failed', error: '未找到微信公众号贴图标题输入框' });
+        broadcastStatus(platformId);
+        return;
+      }
+    }
+
+    if (platformId === 'reddit') {
+      const fillResult = await runMainWorld<{ titleFilled: boolean; bodyFilled: boolean }>(
+        mainWorldFillRedditPostEditor,
+        [titleToFill ?? '', textToFill, config.waitCondition?.timeoutMs ?? 12_000],
+      );
+
+      if (!fillResult?.titleFilled) {
+        tracker.update(platformId, { state: 'failed', error: '未找到 Reddit 标题输入框' });
+        broadcastStatus(platformId);
+        return;
+      }
+
+      if (!fillResult.bodyFilled) {
+        tracker.update(platformId, { state: 'failed', error: '未找到 Reddit 正文输入区' });
+        broadcastStatus(platformId);
+        return;
+      }
+    }
+
+
+    if (platformId === 'douban') {
+      const filled = await runMainWorld<boolean>(
+        mainWorldFillDoubanComposer,
+        [textToFill, config.waitCondition?.timeoutMs ?? 10_000],
+      );
+      if (filled !== true) {
+        tracker.update(platformId, { state: 'failed', error: '未找到豆瓣可写入的分享输入区' });
+        broadcastStatus(platformId);
+        return;
+      }
+      if (!job.autoPublish) {
+        tracker.update(platformId, { state: 'success' });
+        broadcastStatus(platformId);
+        return;
+      }
+    }
+
+    if (isZsxqPlatform(platformId)) {
+      if (isZsxqArticlePlatform(platformId)) {
+        const fillResult = await runMainWorld<{ titleFilled: boolean; bodyFilled: boolean }>(
+          mainWorldFillZsxqArticle,
+          [titleToFill ?? '', textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 12_000],
+        );
+        if ((titleToFill ?? '').trim() && !fillResult?.titleFilled) {
+          tracker.update(platformId, { state: 'failed', error: '未找到知识星球可写入的标题输入框' });
+          broadcastStatus(platformId);
+          return;
+        }
+        if (!fillResult?.bodyFilled) {
+          tracker.update(platformId, { state: 'failed', error: '未找到知识星球可写入的正文输入区' });
+          broadcastStatus(platformId);
+          return;
+        }
+        if (!job.autoPublish) {
+          tracker.update(platformId, { state: 'success' });
+          broadcastStatus(platformId);
+          return;
+        }
+      } else {
+        const filled = await runMainWorld<boolean>(
+          mainWorldFillZsxqComposer,
+          [textToFill, config.waitCondition?.selector ?? config.selectors.contentArea, config.waitCondition?.timeoutMs ?? 10_000],
+        );
+        if (filled !== true) {
+          tracker.update(platformId, { state: 'failed', error: '未找到知识星球可写入的主题输入区' });
+          broadcastStatus(platformId);
+          return;
+        }
+        if (!job.autoPublish && !jobHasMedia(job)) {
+          tracker.update(platformId, { state: 'success' });
+          broadcastStatus(platformId);
+          return;
+        }
+      }
+    }
+
+    if (platformId === 'juejin-post') {
+      const opened = await runMainWorld<boolean>(
+        mainWorldActivateComposerByText,
+        [['分享', '沸点', '圈子'], config.waitCondition?.selector ?? config.selectors.contentArea, config.waitCondition?.timeoutMs ?? 10_000],
+      );
+      if (opened !== true) {
+        tracker.update(platformId, { state: 'failed', error: '未打开掘金沸点输入区' });
+        broadcastStatus(platformId);
+        return;
+      }
+    }
+
+    if (isSubstackPlatform(platformId)) {
+      if (isSubstackArticlePlatform(platformId)) {
         const currentTab = await chrome.tabs.get(tabId);
         if (!isSubstackAuthorHost(currentTab.url)) {
           const authorTabId = await pickSubstackAuthorTab();
@@ -753,7 +1305,7 @@ const syncOnePlatformWithTab = async (
         }
       }
 
-      if (job.contentType === 'post') {
+      if (isSubstackNotePlatform(platformId)) {
         const openComposer = await runMainWorld<boolean>(
           mainWorldOpenSubstackComposer,
           ['note', config.waitCondition?.timeoutMs ?? 15_000],
@@ -821,122 +1373,6 @@ const syncOnePlatformWithTab = async (
         broadcastStatus(platformId);
         return;
       }
-    }
-
-    if (platformId === 'douyin' || platformId === 'kuaishou') {
-      if (platformId === 'douyin') {
-        const imagePostReady = await runMainWorld<boolean>(
-          mainWorldOpenDouyinImagePostTab,
-          [config.waitCondition?.timeoutMs ?? 8_000],
-        );
-        if (imagePostReady !== true) {
-          tracker.update(platformId, { state: 'failed', error: '未切换到抖音发布图文页' });
-          broadcastStatus(platformId);
-          return;
-        }
-      }
-
-      if (platformId === 'kuaishou') {
-        const imagePostReady = await runMainWorld<boolean>(
-          mainWorldOpenKuaishouImagePostTab,
-          [config.waitCondition?.timeoutMs ?? 8_000],
-        );
-        if (imagePostReady !== true) {
-          tracker.update(platformId, { state: 'failed', error: '未切换到快手上传图文页' });
-          broadcastStatus(platformId);
-          return;
-        }
-      }
-
-      if (jobHasMedia(job)) {
-        const limitedImages = [...job.imageDataUrls].slice(0, config.limits.imageCount ?? job.imageDataUrls.length);
-
-        let uploadResult = await runMainWorld<boolean>(
-          mainWorldInjectFilesToInput,
-          [config.selectors.imageUpload ?? 'input[type="file"]', limitedImages, 'image', 'png', 3_500],
-        );
-
-        if (uploadResult !== true) {
-          uploadResult = await runMainWorld<boolean>(
-            mainWorldInjectFilesToInput,
-            ['input[type="file"]', limitedImages, 'image', 'png', 5_000],
-          );
-        }
-
-        if (uploadResult !== true) {
-          tracker.update(platformId, {
-            state: 'failed',
-            error: platformId === 'douyin' ? '抖音图片上传入口未就绪' : '快手图片上传入口未就绪',
-          });
-          broadcastStatus(platformId);
-          return;
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 400));
-      }
-
-      if (textToFill) {
-        let fillResult = await runMainWorld<boolean>(
-          mainWorldFillField,
-          ['textarea[placeholder*="描述"], textarea[placeholder*="作品描述"], [placeholder*="添加作品描述"], [data-placeholder*="描述"][contenteditable="true"], div[contenteditable="true"][data-placeholder*="描述"]', textToFill, config.waitCondition?.timeoutMs ?? 8_000],
-        );
-
-        if (fillResult !== true) {
-          fillResult = await runMainWorld<boolean>(
-            mainWorldFillField,
-            ['textarea, div[contenteditable="true"]', textToFill, config.waitCondition?.timeoutMs ?? 8_000],
-          );
-        }
-
-        if (fillResult !== true) {
-          tracker.update(platformId, {
-            state: 'failed',
-            error: platformId === 'douyin' ? '未找到抖音描述输入框' : '未找到快手描述输入框',
-          });
-          broadcastStatus(platformId);
-          return;
-        }
-      }
-
-      if (!job.autoPublish) {
-        tracker.update(platformId, { state: 'success' });
-        broadcastStatus(platformId);
-        return;
-      }
-
-      const submitTriggered = await runMainWorld<boolean>(
-        mainWorldClickWhenEnabled,
-        [config.selectors.submitButton, 8_000, config.selectors.contentArea],
-      );
-
-      if (submitTriggered !== true) {
-        tracker.update(platformId, {
-          state: 'failed',
-          error: platformId === 'douyin' ? '未找到抖音可发布按钮' : '未找到快手可发布按钮',
-        });
-        broadcastStatus(platformId);
-        return;
-      }
-
-      const confirmed = await waitForPublishConfirmation(
-        tabId,
-        config,
-        textToFill,
-        config.successTimeoutMs ?? 15_000,
-      );
-      if (confirmed) {
-        await closeTab(tabId);
-        tracker.update(platformId, { state: 'success' });
-        broadcastStatus(platformId);
-        return;
-      }
-
-      tracker.update(platformId, {
-        state: 'failed',
-        error: platformId === 'douyin' ? '抖音已尝试发布，但未确认结果' : '快手已尝试发布，但未确认结果',
-      });
-      broadcastStatus(platformId);
-      return;
     }
 
     if (platformId === 'xiaoheihe') {
@@ -2071,28 +2507,18 @@ const syncOnePlatformWithTab = async (
     }
 
     if (
-      (platformId === 'dedao' && job.contentType === 'post') ||
-      (platformId === 'baijiahao' && job.contentType === 'post') ||
-      platformId === 'bilibili-post' ||
-      platformId === 'zhihu-thought'
+      isBaijiahaoPostPlatform(platformId) ||
+      platformId === 'bilibili-post'
     ) {
-      if (platformId === 'dedao') {
-        await chrome.tabs.update(tabId, { url: 'https://www.dedao.cn/knowledge/home' });
-        try {
-          await waitForTabLoadComplete(tabId, 8_000);
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 800));
-        }
-      } else if (platformId === 'baijiahao') {
-        await chrome.tabs.update(tabId, { url: 'https://baijiahao.baidu.com/builder/rc/edit?type=events' });
-        try {
-          await waitForTabLoadComplete(tabId, 8_000);
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 800));
-        }
+      if (isBaijiahaoPostPlatform(platformId)) {
+        tabId = await navigateTabWithRecovery(
+          tabId,
+          'https://baijiahao.baidu.com/builder/rc/edit?type=events',
+          config,
+        );
       }
 
-      const shouldUploadBeforeText = platformId === 'dedao' && jobHasMedia(job);
+      const shouldUploadBeforeText = false;
 
       if (shouldUploadBeforeText) {
         const limitedImages = [...job.imageDataUrls].slice(0, config.limits.imageCount ?? job.imageDataUrls.length);
@@ -2124,20 +2550,22 @@ const syncOnePlatformWithTab = async (
       }
 
       if (textToFill) {
-        let fillResult: boolean | undefined;
-        if (platformId === 'dedao') {
-          fillResult = await runMainWorld<boolean>(
-            mainWorldFillDedaoFieldAfterDraftRestore,
-            ['#richEditor', textToFill, config.waitCondition?.timeoutMs ?? 10_000, 1_200],
+        if (platformId === 'bilibili-post' && titleToFill?.trim()) {
+          const titleFillResult = await runMainWorld<boolean>(
+            mainWorldFillTitleField,
+            [config.selectors.titleInput ?? '', titleToFill.trim(), config.waitCondition?.timeoutMs ?? 8_000],
           );
-        } else if (platformId === 'bilibili-post') {
+          if (titleFillResult !== true) {
+            tracker.update(platformId, { state: 'failed', error: '未找到可写入的动态标题输入框' });
+            broadcastStatus(platformId);
+            return;
+          }
+        }
+
+        let fillResult: boolean | undefined;
+        if (platformId === 'bilibili-post') {
           fillResult = await runMainWorld<boolean>(
             mainWorldFillBilibiliDynamicComposer,
-            [textToFill, config.waitCondition?.timeoutMs ?? 10_000],
-          );
-        } else if (platformId === 'zhihu-thought') {
-          fillResult = await runMainWorld<boolean>(
-            mainWorldFillZhihuThoughtComposer,
             [textToFill, config.waitCondition?.timeoutMs ?? 10_000],
           );
         } else {
@@ -2163,14 +2591,9 @@ const syncOnePlatformWithTab = async (
             mainWorldUploadBilibiliDynamicImages,
             [limitedImages, 9_000],
           );
-        } else if (platformId === 'baijiahao') {
+        } else if (isBaijiahaoPostPlatform(platformId)) {
           uploadResult = await runMainWorld<boolean>(
             mainWorldUploadBaijiahaoDynamicImages,
-            [limitedImages, 8_000],
-          );
-        } else if (platformId === 'zhihu-thought') {
-          uploadResult = await runMainWorld<boolean>(
-            mainWorldUploadZhihuThoughtImages,
             [limitedImages, 8_000],
           );
         } else {
@@ -2194,7 +2617,7 @@ const syncOnePlatformWithTab = async (
           }
         }
 
-        if (uploadResult !== true && platformId === 'baijiahao') {
+        if (uploadResult !== true && isBaijiahaoPostPlatform(platformId)) {
           uploadResult = await runMainWorld<boolean>(
             mainWorldPasteImagesIntoComposer,
             [config.selectors.contentArea, limitedImages, 2_500],
@@ -2267,40 +2690,93 @@ const syncOnePlatformWithTab = async (
     });
 
     // --- MAIN-world text fill first; only inject content.js if remaining steps really need it ---
-    const shouldPasteMarkdown = (
-      platformId === 'note' ||
-      platformId === 'toutiao-article' ||
-      platformId === 'weibo-article' ||
-      platformId === 'sohu' ||
-      platformId === 'zhihu' ||
-      platformId === 'bilibili' ||
-      platformId === 'baijiahao' ||
-      platformId === 'csdn'
-    ) && hasFillContent && textToFill;
-    const noteHtmlToFill = shouldPasteMarkdown
-      ? String(marked.parse(textToFill))
-      : '';
+    if (
+      job.contentType === 'article' &&
+      textToFill &&
+      (platformId === 'bilibili' ||
+        isBaijiahaoArticlePlatform(platformId) ||
+        platformId === 'brunch-story' ||
+        platformId === 'csdn' ||
+        platformId === 'wechat' ||
+        platformId === 'sspai' ||
+        platformId === 'medium' ||
+        platformId === 'naver-blog' ||
+        platformId === 'wordpress')
+    ) {
+      if (platformId === 'bilibili' || isBaijiahaoArticlePlatform(platformId) || platformId === 'wordpress') {
+        const fillResult = await runMainWorld<MainWorldArticleFillResult>(
+          platformId === 'bilibili'
+            ? mainWorldFillBilibiliArticle
+            : isBaijiahaoArticlePlatform(platformId)
+              ? mainWorldFillBaijiahaoArticle
+              : mainWorldFillWordpressArticle,
+          [job.title, textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 15_000],
+        );
 
-    if (job.contentType === 'article' && textToFill && (platformId === 'bilibili' || platformId === 'baijiahao' || platformId === 'csdn')) {
-      const customFilled = await runMainWorld<boolean>(
-        platformId === 'bilibili'
-          ? mainWorldFillBilibiliArticle
-          : platformId === 'baijiahao'
-            ? mainWorldFillBaijiahaoArticle
-            : mainWorldFillCsdnArticle,
-        [job.title, textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 15_000],
-      );
-      if (customFilled !== true) {
-        tracker.update(platformId, { state: 'failed', error: '未找到可写入的标题或正文输入区' });
-        broadcastStatus(platformId);
-        return;
+        if ((titleToFill ?? '').trim() && !fillResult?.titleFilled) {
+          tracker.update(platformId, {
+            state: 'failed',
+            error:
+              platformId === 'bilibili'
+                ? '未找到 B站专栏 可写入的标题输入框'
+                : isBaijiahaoArticlePlatform(platformId)
+                  ? '未找到百家号可写入的标题输入框'
+                  : '未找到 WordPress 可写入的标题输入框',
+          });
+          broadcastStatus(platformId);
+          return;
+        }
+
+        if (!fillResult?.bodyFilled) {
+          tracker.update(platformId, {
+            state: 'failed',
+            error:
+              platformId === 'bilibili'
+                ? '未找到 B站专栏 可写入的正文输入区'
+                : isBaijiahaoArticlePlatform(platformId)
+                  ? '未找到百家号可写入的正文输入区'
+                  : '未找到 WordPress 可写入的正文输入区',
+          });
+          broadcastStatus(platformId);
+          return;
+        }
+      } else {
+        const customFilled = await runMainWorld<boolean>(
+          platformId === 'csdn'
+            ? mainWorldFillCsdnArticle
+            : platformId === 'wechat'
+              ? mainWorldFillWechatArticle
+              : platformId === 'medium'
+                ? mainWorldFillMediumArticle
+                : platformId === 'naver-blog'
+                  ? mainWorldFillNaverBlogArticle
+                : mainWorldFillModernArticle,
+          platformId === 'wechat' || platformId === 'sspai' || platformId === 'medium' || platformId === 'brunch-story'
+            ? [
+                config.selectors.titleInput,
+                config.selectors.contentArea,
+                job.title,
+                textToFill,
+                noteHtmlToFill,
+                config.waitCondition?.timeoutMs ?? 15_000,
+                platformId === 'brunch-story',
+              ]
+            : platformId === 'naver-blog'
+              ? [job.title, textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 15_000]
+            : [job.title, textToFill, noteHtmlToFill, config.waitCondition?.timeoutMs ?? 15_000],
+        );
+        if (customFilled !== true) {
+          tracker.update(platformId, { state: 'failed', error: '未找到可写入的标题或正文输入区' });
+          broadcastStatus(platformId);
+          return;
+        }
       }
     } else {
 
-      if (hasFillTitle && job.title && config.selectors.titleInput) {
+      if (hasFillTitle && titleToFill && config.selectors.titleInput) {
         const titleFilled = await runMainWorld<boolean>(
           mainWorldFillTitleField,
-          [config.selectors.titleInput, job.title, config.waitCondition?.timeoutMs ?? 8_000],
+          [config.selectors.titleInput, titleToFill, config.waitCondition?.timeoutMs ?? 8_000],
         );
         if (titleFilled !== true) {
           tracker.update(platformId, { state: 'failed', error: '未找到可写入的标题输入框' });
@@ -2337,7 +2813,7 @@ const syncOnePlatformWithTab = async (
         config: { ...config, steps: remainingSteps as PublishStep[] },
         job: {
           contentType: job.contentType,
-          title: job.title,
+          title: titleToFill,
           content: platformContent,
           coverImageDataUrl: job.coverImageDataUrl,
           imageDataUrls: job.imageDataUrls,
@@ -2458,19 +2934,53 @@ function mainWorldFillField(selector: string, text: string, waitMs: number): Pro
       return rect.width > 0 && rect.height > 0;
     };
 
-    const findTarget = (): HTMLElement | null => {
-      const candidates = Array.from(document.querySelectorAll(selector));
+    const normalizeWritable = (candidate: Element | null): HTMLElement | null => {
+      if (!(candidate instanceof HTMLElement)) return null;
+      const fromClosest = (candidate.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null);
+      if (fromClosest) return fromClosest;
+      const shadowRoot = candidate.shadowRoot ?? null;
+      if (shadowRoot) {
+        const shadowWritable = shadowRoot.querySelector('input, textarea, [contenteditable="true"], [role="textbox"]');
+        if (shadowWritable instanceof HTMLElement) return shadowWritable;
+      }
+      if ('value' in candidate && typeof (candidate as HTMLInputElement & { value?: unknown }).value === 'string') return candidate;
+      return candidate;
+    };
+
+    const isWritable = (candidate: HTMLElement): boolean => {
+      if (candidate instanceof HTMLInputElement || candidate instanceof HTMLTextAreaElement) {
+        return !candidate.disabled && !candidate.readOnly;
+      }
+      if ('value' in candidate && typeof (candidate as HTMLInputElement & { value?: unknown }).value === 'string') {
+        const writableCandidate = candidate as HTMLElement & { disabled?: boolean; readOnly?: boolean };
+        return !writableCandidate.disabled && !writableCandidate.readOnly;
+      }
+      return candidate.getAttribute('contenteditable') === 'true' || candidate.getAttribute('role') === 'textbox';
+    };
+
+    const findInDocument = (doc: Document): HTMLElement | null => {
+      const candidates = Array.from(doc.querySelectorAll(selector));
       const visible = candidates.find((candidate): candidate is HTMLElement => {
-        if (!(candidate instanceof HTMLElement)) return false;
-        const normalized = (candidate.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null) ?? candidate;
-        if (!isVisible(normalized)) return false;
-        if (normalized instanceof HTMLInputElement || normalized instanceof HTMLTextAreaElement) {
-          return !normalized.disabled && !normalized.readOnly;
-        }
-        return normalized.getAttribute('contenteditable') === 'true' || normalized.getAttribute('role') === 'textbox';
+        const normalized = normalizeWritable(candidate);
+        return !!normalized && isVisible(normalized) && isWritable(normalized);
       });
-      if (!(visible instanceof HTMLElement)) return null;
-      return (visible.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null) ?? visible;
+      return visible ? normalizeWritable(visible) : null;
+    };
+
+    const findTarget = (): HTMLElement | null => {
+      let visible = findInDocument(document);
+      if (visible) return visible;
+      for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc) continue;
+          visible = findInDocument(doc);
+          if (visible) return visible;
+        } catch {
+          // Ignore cross-origin iframes.
+        }
+      }
+      return null;
     };
 
     const poll = () => {
@@ -2496,6 +3006,19 @@ function mainWorldFillField(selector: string, text: string, waitMs: number): Pro
         // Reset React's _valueTracker so it sees the new value as a change
         const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
         if (tracker) tracker.setValue('');
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        resolve(true);
+        return;
+      }
+
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        try {
+          (el as HTMLInputElement & { value: string }).value = text;
+        } catch {
+          // Fall through to text-based fill below if the custom element rejects direct assignment.
+        }
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
         el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         resolve(true);
@@ -2915,12 +3438,16 @@ function mainWorldFillBilibiliDynamicComposer(text: string, waitMs: number): Pro
       if (selection) {
         const range = document.createRange();
         range.selectNodeContents(editor);
+        range.collapse(false);
         selection.removeAllRanges();
         selection.addRange(range);
       }
 
       document.execCommand('delete', false);
-      editor.textContent = '';
+      editor.innerHTML = '';
+      const paragraph = document.createElement('p');
+      paragraph.textContent = text;
+      editor.appendChild(paragraph);
 
       try {
         editor.dispatchEvent(new InputEvent('beforeinput', {
@@ -2931,10 +3458,6 @@ function mainWorldFillBilibiliDynamicComposer(text: string, waitMs: number): Pro
         }));
       } catch {
         editor.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }));
-      }
-
-      if (!document.execCommand('insertText', false, text)) {
-        editor.textContent = text;
       }
 
       try {
@@ -3190,7 +3713,18 @@ function mainWorldUploadBilibiliDynamicImages(
 function mainWorldFillZhihuThoughtComposer(text: string, waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
-    const selector = '.WritePinV2-Form .public-DraftEditor-content[contenteditable="true"], .WritePinV2-Form .DraftEditor-editorContainer div[contenteditable="true"]';
+    const TOP_REGION_MAX_Y = 260;
+    const LEFT_REGION_MAX_X = Math.min(window.innerWidth * 0.76, 980);
+    let lastOpenActionAt = 0;
+    const selector = [
+      '.WritePinV2-Form .public-DraftEditor-content[contenteditable="true"]',
+      '.WritePinV2-Form .DraftEditor-editorContainer div[contenteditable="true"]',
+      '[data-contents="true"][contenteditable="true"]',
+      'div[role="textbox"][contenteditable="true"]',
+      'div[contenteditable="true"][data-placeholder*="分享此刻的想法"]',
+      'div[contenteditable="true"][aria-placeholder*="分享此刻的想法"]',
+      'div[contenteditable="true"][aria-label*="分享此刻的想法"]',
+    ].join(', ');
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -3200,68 +3734,296 @@ function mainWorldFillZhihuThoughtComposer(text: string, waitMs: number): Promis
       return rect.width > 0 && rect.height > 0;
     };
 
-    const findEditor = (): HTMLElement | null =>
-      Array.from(document.querySelectorAll(selector))
-        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
-      ?? null;
+    const isInTopComposerRegion = (el: HTMLElement): boolean => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= 0 && rect.top <= TOP_REGION_MAX_Y && rect.left >= 0 && rect.left <= LEFT_REGION_MAX_X;
+    };
 
-    const fill = (editor: HTMLElement) => {
+    const normalizeText = (value: string | null | undefined): string =>
+      (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+    const isTitleLike = (el: HTMLElement): boolean => {
+      const meta = [
+        el.getAttribute('placeholder') ?? '',
+        el.getAttribute('data-placeholder') ?? '',
+        el.getAttribute('aria-label') ?? '',
+        el.getAttribute('title') ?? '',
+        el.textContent ?? '',
+      ].join(' ').toLowerCase();
+      if (/标题|title|headline/.test(meta)) return true;
+      if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && typeof el.maxLength === 'number' && el.maxLength > 0 && el.maxLength <= 60) {
+        return true;
+      }
+      const rect = el.getBoundingClientRect();
+      if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && rect.height <= 56) return true;
+      return false;
+    };
+
+    const isUnsafePopupElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      if (el instanceof HTMLAnchorElement && !!el.href) return true;
+      if (el.hasAttribute('href') || el.getAttribute('role') === 'link') return true;
+      const anchor = el.closest('a[href], [role="link"], [href]');
+      return !!anchor;
+    };
+
+    const isEditable = (node: Element | null): node is HTMLElement => {
+      if (!(node instanceof HTMLElement) || !isVisible(node)) return false;
+      if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+        return !node.disabled && !node.readOnly && !isTitleLike(node);
+      }
+      return (node.getAttribute('contenteditable') === 'true' || node.getAttribute('role') === 'textbox') && !isTitleLike(node);
+    };
+
+    const normalizeEditable = (node: Element | null): HTMLElement | null => {
+      if (!(node instanceof HTMLElement)) return null;
+      const closest = node.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null;
+      const target = closest ?? node;
+      return isEditable(target) ? target : null;
+    };
+
+    const scoreTopCandidate = (candidate: HTMLElement): number => {
+      const rect = candidate.getBoundingClientRect();
+      const meta = `${candidate.textContent ?? ''} ${candidate.getAttribute('aria-label') ?? ''} ${candidate.getAttribute('placeholder') ?? ''} ${candidate.getAttribute('data-placeholder') ?? ''}`.toLowerCase();
+      let score = rect.top + rect.left * 0.15;
+      if (meta.includes('分享此刻的想法')) score -= 200;
+      if (candidate === document.activeElement) score -= 300;
+      if (rect.width > 200) score -= 50;
+      if (candidate.getAttribute('contenteditable') === 'true') score -= 300;
+      if (candidate instanceof HTMLInputElement || candidate instanceof HTMLTextAreaElement) score += 400;
+      if (isTitleLike(candidate)) score += 10_000;
+      return score;
+    };
+
+    const findEditor = (): HTMLElement | null => {
+      const active = normalizeEditable(document.activeElement);
+      if (active && isInTopComposerRegion(active) && active.getAttribute('contenteditable') === 'true' && !isTitleLike(active)) {
+        return active;
+      }
+
+      const matches = Array.from(document.querySelectorAll(selector))
+        .map((candidate) => normalizeEditable(candidate))
+        .filter((candidate): candidate is HTMLElement =>
+          !!candidate &&
+          isInTopComposerRegion(candidate) &&
+          candidate.getAttribute('contenteditable') === 'true' &&
+          !isTitleLike(candidate),
+        );
+
+      return matches.sort((left, right) => scoreTopCandidate(left) - scoreTopCandidate(right))[0] ?? null;
+    };
+
+    const fillEditor = (editor: HTMLElement): Promise<boolean> => new Promise((done) => {
+      const normalizedText = text.replace(/\s+/g, ' ').trim();
       editor.focus();
+
+      if (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement) {
+        const proto = editor instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(editor, text);
+        else editor.value = text;
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        editor.dispatchEvent(new Event('change', { bubbles: true }));
+        setTimeout(() => done((editor.value ?? '').replace(/\s+/g, ' ').trim().includes(normalizedText)), 250);
+        return;
+      }
+
       const selection = window.getSelection();
       if (selection) {
         const range = document.createRange();
         range.selectNodeContents(editor);
-        range.collapse(false);
         selection.removeAllRanges();
         selection.addRange(range);
       }
 
       try {
-        editor.dispatchEvent(new InputEvent('beforeinput', {
-          bubbles: true,
-          cancelable: true,
-          data: text,
-          inputType: 'insertText',
-        }));
+        document.execCommand('delete', false);
       } catch {
-        editor.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }));
+        editor.textContent = '';
       }
 
-      if (!document.execCommand('insertText', false, text)) {
-        editor.textContent = text;
-      }
-
+      let inserted = false;
       try {
-        editor.dispatchEvent(new InputEvent('input', {
-          bubbles: true,
-          data: text,
-          inputType: 'insertText',
-        }));
+        inserted = document.execCommand('insertText', false, text);
       } catch {
-        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        inserted = false;
+      }
+
+      if (!inserted) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', text);
+          editor.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }));
+        } catch {
+          // ignore and fall through
+        }
       }
 
       setTimeout(() => {
         const latest = (editor.textContent ?? '').replace(/\s+/g, ' ').trim();
-        resolve(latest.includes(text.replace(/\s+/g, ' ').trim()));
-      }, 300);
+        if (latest.includes(normalizedText)) {
+          done(true);
+          return;
+        }
+
+        editor.textContent = text;
+        try {
+          editor.dispatchEvent(new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data: text,
+          }));
+        } catch {
+          editor.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }));
+        }
+        try {
+          editor.dispatchEvent(new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertText',
+            data: text,
+          }));
+        } catch {
+          editor.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        setTimeout(() => {
+          const afterFallback = (editor.textContent ?? '').replace(/\s+/g, ' ').trim();
+          done(afterFallback.includes(normalizedText));
+        }, 250);
+      }, 250);
+    });
+
+    const clickComposerContainer = (
+      target: HTMLElement,
+      hotspot?: { x: number; y: number },
+    ) => {
+      if (isUnsafePopupElement(target)) return;
+      target.focus();
+      const rect = target.getBoundingClientRect();
+      const x = hotspot?.x ?? (rect.left + Math.min(Math.max(rect.width * 0.15, 48), Math.max(72, rect.width * 0.22)));
+      const y = hotspot?.y ?? (rect.top + rect.height / 2);
+      const shared = {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y,
+        view: window,
+      };
+
+      target.dispatchEvent(new PointerEvent('pointerover', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mouseover', { ...shared, button: 0 }));
+      target.dispatchEvent(new PointerEvent('pointermove', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mousemove', { ...shared, button: 0 }));
+      target.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      target.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+      target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
     };
+
+    const findPlaceholderComposer = (): { container: HTMLElement; hotspot: { x: number; y: number } } | null => {
+      const matches = Array.from(document.querySelectorAll<HTMLElement>('div, span, p'))
+        .filter((candidate) => {
+          if (!isVisible(candidate) || !isInTopComposerRegion(candidate)) return false;
+          const text = normalizeText(candidate.textContent);
+          return text.includes('分享此刻的想法');
+        });
+
+      const cards: Array<{ container: HTMLElement; hotspot: { x: number; y: number } }> = [];
+      for (const match of matches) {
+        let current: HTMLElement | null = match;
+        let depth = 0;
+        const hotspotRect = match.getBoundingClientRect();
+        const hotspot = {
+          x: hotspotRect.left + Math.min(Math.max(hotspotRect.width * 0.18, 28), hotspotRect.width * 0.5),
+          y: hotspotRect.top + hotspotRect.height / 2,
+        };
+        while (current && depth < 6) {
+          if (isVisible(current) && isInTopComposerRegion(current) && !isUnsafePopupElement(current)) {
+            const rect = current.getBoundingClientRect();
+            if (rect.width >= 420 && rect.height >= 48 && rect.height <= 180) {
+              cards.push({ container: current, hotspot });
+            }
+          }
+          current = current.parentElement;
+          depth += 1;
+        }
+      }
+
+      const uniqueCards = Array.from(
+        new Map(cards.map((item) => [item.container, item])).values(),
+      );
+      return uniqueCards
+        .sort((left, right) => {
+          const l = left.container.getBoundingClientRect();
+          const r = right.container.getBoundingClientRect();
+          const leftScore = l.top + l.left * 0.1 - l.width * 0.2;
+          const rightScore = r.top + r.left * 0.1 - r.width * 0.2;
+          return leftScore - rightScore;
+        })[0] ?? null;
+    };
+
+    const findActionButton = (matcher: (text: string) => boolean, opts?: { topOnly?: boolean }): HTMLElement | null => {
+      const topOnly = opts?.topOnly ?? false;
+      const candidates = Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], [tabindex], div, span'));
+      const filtered = candidates.filter((candidate) => {
+        if (!isVisible(candidate) || isUnsafePopupElement(candidate)) return false;
+        if (topOnly && !isInTopComposerRegion(candidate)) return false;
+        const text = normalizeText(`${candidate.innerText} ${candidate.getAttribute('aria-label')} ${candidate.getAttribute('data-tooltip')}`);
+        if (!matcher(text)) return false;
+        const rect = candidate.getBoundingClientRect();
+        return rect.width >= 36 && rect.height >= 24;
+      });
+
+      return filtered
+        .sort((left, right) => {
+          const l = left.getBoundingClientRect();
+          const r = right.getBoundingClientRect();
+          const leftText = normalizeText(`${left.innerText} ${left.getAttribute('aria-label')} ${left.getAttribute('data-tooltip')}`);
+          const rightText = normalizeText(`${right.innerText} ${right.getAttribute('aria-label')} ${right.getAttribute('data-tooltip')}`);
+          let leftScore = l.top + l.left * 0.1;
+          let rightScore = r.top + r.left * 0.1;
+          if (leftText.includes('发想法')) leftScore -= 800;
+          if (rightText.includes('发想法')) rightScore -= 800;
+          return leftScore - rightScore;
+        })[0] ?? null;
+    };
+
+    const findThoughtEntry = (): HTMLElement | null =>
+      findActionButton((text) => text === '发想法' || text === '写想法' || text.includes('发想法') || text.includes('写想法'));
 
     const poll = () => {
       const editor = findEditor();
       if (editor) {
-        fill(editor);
+        void fillEditor(editor).then(resolve);
         return;
       }
 
-      const openerResult = Array.from(document.querySelectorAll('div, button, span, a'))
-        .find((candidate): candidate is HTMLElement => {
-          if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
-          const meta = `${candidate.innerText} ${candidate.getAttribute('aria-label') ?? ''} ${candidate.getAttribute('placeholder') ?? ''}`.toLowerCase();
-          return /分享此刻的想法|写想法|发布想法|想法/.test(meta);
-        });
-      if (openerResult) {
-        openerResult.click();
+      if (Date.now() - lastOpenActionAt > 900) {
+        const thoughtEntry = findThoughtEntry();
+        if (thoughtEntry) {
+          lastOpenActionAt = Date.now();
+          clickComposerContainer(thoughtEntry);
+        } else {
+          const placeholderComposer = findPlaceholderComposer();
+          if (placeholderComposer) {
+            lastOpenActionAt = Date.now();
+            clickComposerContainer(placeholderComposer.container, placeholderComposer.hotspot);
+          }
+        }
+
       }
 
       if (Date.now() - start > waitMs) {
@@ -3543,9 +4305,656 @@ function mainWorldUploadBaijiahaoDynamicImages(
   });
 }
 
+function mainWorldFillWechatPostEditor(
+  title: string,
+  body: string,
+  waitMs: number,
+): Promise<{ titleFilled: boolean; bodyFilled: boolean }> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    type WritableTarget = HTMLElement & {
+      value?: string;
+      disabled?: boolean;
+      readOnly?: boolean;
+    };
+
+    const collectDocuments = (): Document[] => {
+      const docs: Document[] = [document];
+      for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+        try {
+          if (frame.contentDocument) docs.push(frame.contentDocument);
+        } catch {
+          // Ignore cross-origin frames.
+        }
+      }
+      return docs;
+    };
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLBodyElement) {
+        const ownerWin = el.ownerDocument.defaultView;
+        const frameEl = ownerWin?.frameElement;
+        if (frameEl instanceof HTMLElement) {
+          const frameStyle = ownerWin?.parent?.getComputedStyle(frameEl) ?? window.getComputedStyle(frameEl);
+          const frameRect = frameEl.getBoundingClientRect();
+          return frameStyle.display !== 'none' && frameStyle.visibility !== 'hidden' && frameStyle.opacity !== '0' && frameRect.width > 0 && frameRect.height > 0;
+        }
+        return el.ownerDocument.documentElement.clientWidth > 0 && el.ownerDocument.documentElement.clientHeight > 0;
+      }
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const textOf = (el: Element | null): string =>
+      el instanceof HTMLElement
+        ? [
+            el.innerText ?? '',
+            el.textContent ?? '',
+            el.getAttribute('placeholder') ?? '',
+            el.getAttribute('data-placeholder') ?? '',
+            el.getAttribute('aria-label') ?? '',
+            el.getAttribute('title') ?? '',
+          ].join(' ').replace(/\s+/g, ' ').trim().toLowerCase()
+        : '';
+
+    const normalizeWritable = (candidate: Element | null): WritableTarget | null => {
+      if (!(candidate instanceof HTMLElement)) return null;
+      const closest = candidate.closest('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"]') as WritableTarget | null;
+      const el = closest ?? (candidate as WritableTarget);
+      if (!isVisible(el)) return null;
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        return !el.disabled && !el.readOnly ? el : null;
+      }
+      if ('value' in el && typeof el.value === 'string') {
+        return !el.disabled && !el.readOnly ? el : null;
+      }
+      return el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox' ? el : null;
+    };
+
+    const click = (target: HTMLElement): void => {
+      const clickable = target.closest('button, a, [role="button"], [tabindex], label, div') as HTMLElement | null ?? target;
+      clickable.focus();
+      const rect = clickable.getBoundingClientRect();
+      const x = rect.left + Math.min(Math.max(rect.width * 0.25, 18), Math.max(rect.width - 18, 18));
+      const y = rect.top + Math.min(Math.max(rect.height * 0.5, 18), Math.max(rect.height - 18, 18));
+      const shared = { bubbles: true, cancelable: true, view: clickable.ownerDocument.defaultView ?? window, clientX: x, clientY: y, screenX: x, screenY: y };
+      clickable.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      clickable.click();
+    };
+
+    const fill = (el: WritableTarget, text: string): boolean => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+      const normalizedTarget = normalizeText(text);
+
+      const readCurrent = (): string => {
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          return normalizeText(el.value);
+        }
+        if ('value' in el && typeof el.value === 'string') {
+          return normalizeText(String(el.value ?? ''));
+        }
+        return normalizeText(el.textContent);
+      };
+
+      const currentBeforeFill = readCurrent();
+      if (currentBeforeFill === normalizedTarget || currentBeforeFill.includes(normalizedTarget)) {
+        return true;
+      }
+
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, text);
+        else el.value = text;
+        const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+        if (tracker) tracker.setValue('');
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return (el.value ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
+      }
+
+      if ('value' in el && typeof el.value === 'string') {
+        try {
+          el.value = text;
+        } catch {
+          // Fall through to contenteditable logic.
+        }
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return String(el.value ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
+      }
+
+      el.focus();
+      const selection = ownerWin.getSelection();
+      if (selection) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+
+      let inserted = false;
+      try {
+        inserted = ownerDoc.execCommand('insertText', false, text);
+      } catch {
+        inserted = false;
+      }
+      if (!inserted) {
+        el.textContent = text;
+      }
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      return (el.textContent ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
+    };
+
+    const findTitleTarget = (): WritableTarget | null => {
+      for (const doc of collectDocuments()) {
+        const explicit = Array.from(doc.querySelectorAll('input#title, textarea#title, input[placeholder*="标题"], textarea[placeholder*="标题"], div[contenteditable="true"][data-placeholder*="标题"], div[contenteditable="true"][placeholder*="标题"], div[contenteditable="true"][aria-label*="标题"]'))
+          .map((candidate) => normalizeWritable(candidate))
+          .find((candidate) => !!candidate);
+        if (explicit) return explicit;
+
+        const placeholder = Array.from(doc.querySelectorAll('div, span, p, label'))
+          .find((candidate): candidate is HTMLElement => {
+            if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+            return /请在这里输入标题/.test(candidate.innerText ?? candidate.textContent ?? '');
+          });
+        if (placeholder) {
+          click(placeholder);
+          const active = normalizeWritable(doc.activeElement);
+          if (active) return active;
+          const nearby = placeholder.closest('div');
+          const nested = nearby
+            ? Array.from(nearby.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"]'))
+                .map((candidate) => normalizeWritable(candidate))
+                .find((candidate) => !!candidate)
+            : null;
+          if (nested) return nested;
+        }
+      }
+      return null;
+    };
+
+    const findBodyTarget = (): WritableTarget | null => {
+      for (const doc of collectDocuments()) {
+        const explicit = Array.from(doc.querySelectorAll('body[contenteditable="true"], div#ueditor_0[contenteditable="true"], div[contenteditable="true"][data-placeholder*="描述"], div[contenteditable="true"][placeholder*="描述"], div[contenteditable="true"][data-placeholder*="内容"], div[contenteditable="true"][placeholder*="内容"], div[role="textbox"][contenteditable="true"], textarea[placeholder*="描述"], textarea[placeholder*="内容"]'))
+          .map((candidate) => normalizeWritable(candidate))
+          .filter((candidate): candidate is WritableTarget => !!candidate);
+        if (explicit.length > 0) {
+          return explicit.sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top)[0] ?? null;
+        }
+
+        const placeholder = Array.from(doc.querySelectorAll('div, span, p, label'))
+          .find((candidate): candidate is HTMLElement => {
+            if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+            return /填写描述信息|了解更多内容|内容|描述/.test(candidate.innerText ?? candidate.textContent ?? '');
+          });
+        if (placeholder) {
+          click(placeholder);
+          const active = normalizeWritable(doc.activeElement);
+          if (active && !/标题/.test(textOf(active))) return active;
+        }
+      }
+      return null;
+    };
+
+    const poll = (): void => {
+      const titleTarget = title.trim() ? findTitleTarget() : null;
+      const bodyTarget = findBodyTarget();
+
+      const titleFilled = title.trim() ? !!titleTarget && fill(titleTarget, title.trim()) : true;
+      const bodyFilled = !!bodyTarget && fill(bodyTarget, body);
+
+      if ((!title.trim() || titleFilled) && bodyFilled) {
+        resolve({ titleFilled, bodyFilled });
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve({ titleFilled, bodyFilled });
+        return;
+      }
+
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillRedditPostEditor(
+  title: string,
+  body: string,
+  waitMs: number,
+): Promise<{ titleFilled: boolean; bodyFilled: boolean }> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    type WritableTarget = HTMLElement & {
+      value?: string;
+      disabled?: boolean;
+      readOnly?: boolean;
+    };
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const normalizeText = (value: string | null | undefined): string =>
+      (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+    const resolveShadowWritable = (candidate: Element | null): WritableTarget | null => {
+      if (!(candidate instanceof HTMLElement)) return null;
+      if (candidate.shadowRoot) {
+        const fromShadow = candidate.shadowRoot.querySelector('textarea, input, [contenteditable="true"], [role="textbox"]');
+        if (fromShadow instanceof HTMLElement && isVisible(fromShadow)) return fromShadow as WritableTarget;
+      }
+      const closest = candidate.closest('textarea, input, [contenteditable="true"], [role="textbox"]') as WritableTarget | null;
+      if (closest && isVisible(closest)) return closest;
+      if ('value' in candidate && typeof (candidate as WritableTarget).value === 'string' && isVisible(candidate)) return candidate as WritableTarget;
+      return null;
+    };
+
+    const readMeta = (el: Element | null): string =>
+      el instanceof HTMLElement
+        ? [
+            el.innerText ?? '',
+            el.textContent ?? '',
+            el.getAttribute('placeholder') ?? '',
+            el.getAttribute('aria-label') ?? '',
+            el.getAttribute('name') ?? '',
+          ].join(' ')
+        : '';
+
+    const click = (target: HTMLElement): void => {
+      const clickable = target.closest('button, a, [role="button"], [tabindex], label, div') as HTMLElement | null ?? target;
+      clickable.focus();
+      const rect = clickable.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const shared = { bubbles: true, cancelable: true, view: clickable.ownerDocument.defaultView ?? window, clientX: x, clientY: y, screenX: x, screenY: y };
+      clickable.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      clickable.click();
+    };
+
+    const fill = (el: WritableTarget, text: string): boolean => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, text);
+        else el.value = text;
+        const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+        if (tracker) tracker.setValue('');
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return normalizeText(el.value).includes(normalizeText(text).slice(0, 6));
+      }
+
+      if ('value' in el && typeof el.value === 'string') {
+        try {
+          el.value = text;
+        } catch {
+          // Continue with contenteditable path.
+        }
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return normalizeText(String(el.value ?? '')).includes(normalizeText(text).slice(0, 6));
+      }
+
+      el.focus();
+      const selection = ownerWin.getSelection();
+      if (selection) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      try {
+        ownerDoc.execCommand('delete', false);
+      } catch {
+        el.textContent = '';
+      }
+      let inserted = false;
+      try {
+        inserted = ownerDoc.execCommand('insertText', false, text);
+      } catch {
+        inserted = false;
+      }
+      if (!inserted) el.textContent = text;
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      return normalizeText(el.textContent).includes(normalizeText(text).slice(0, 6));
+    };
+
+    const findTitle = (): WritableTarget | null => {
+      const candidates = Array.from(document.querySelectorAll('shreddit-title, faceplate-textarea-input, textarea, input, div'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .filter((candidate) => /title/.test(normalizeText(readMeta(candidate))))
+        .map((candidate) => resolveShadowWritable(candidate))
+        .filter((candidate): candidate is WritableTarget => !!candidate);
+      return candidates.sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top)[0] ?? null;
+    };
+
+    const findBody = (): WritableTarget | null => {
+      const candidates = Array.from(document.querySelectorAll('faceplate-textarea-input, div[slot="rte"], textarea, [contenteditable="true"], [role="textbox"]'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .filter((candidate) => /body text|optional|rte/.test(normalizeText(readMeta(candidate))) || !!candidate.closest('[slot="rte"]'))
+        .map((candidate) => resolveShadowWritable(candidate))
+        .filter((candidate): candidate is WritableTarget => !!candidate);
+      if (candidates.length > 0) return candidates.sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top)[0] ?? null;
+
+      const slotRte = document.querySelector('div[slot="rte"]');
+      if (slotRte instanceof HTMLElement && isVisible(slotRte)) {
+        click(slotRte);
+        const active = resolveShadowWritable(document.activeElement);
+        if (active) return active;
+      }
+
+      return null;
+    };
+
+    const poll = (): void => {
+      const titleTarget = findTitle();
+      const bodyTarget = findBody();
+      const titleFilled = !!titleTarget && fill(titleTarget, title);
+      const bodyFilled = !!bodyTarget && fill(bodyTarget, body);
+
+      if (titleFilled && bodyFilled) {
+        resolve({ titleFilled, bodyFilled });
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve({ titleFilled, bodyFilled });
+        return;
+      }
+
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillDoubanComposer(
+  text: string,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const click = (target: HTMLElement): void => {
+      const clickable = target.closest('button, a, [role="button"], [tabindex], label, div') as HTMLElement | null ?? target;
+      clickable.focus();
+      const rect = clickable.getBoundingClientRect();
+      const x = rect.left + Math.min(Math.max(rect.width * 0.25, 16), Math.max(rect.width - 16, 16));
+      const y = rect.top + rect.height / 2;
+      const shared = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+      clickable.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      clickable.click();
+    };
+
+    const fillTextarea = (el: HTMLTextAreaElement | HTMLInputElement): boolean => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, text);
+      else el.value = text;
+      const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+      if (tracker) tracker.setValue('');
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return (el.value ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
+    };
+
+    const findComposer = (): HTMLTextAreaElement | HTMLInputElement | null => {
+      const explicit = Array.from(document.querySelectorAll('textarea#isay-cont, textarea[placeholder*="此刻你想要分享"], textarea[placeholder*="分享"], input[placeholder*="此刻你想要分享"]'))
+        .find((candidate): candidate is HTMLTextAreaElement | HTMLInputElement =>
+          (candidate instanceof HTMLTextAreaElement || candidate instanceof HTMLInputElement) &&
+          isVisible(candidate) &&
+          !candidate.disabled &&
+          !candidate.readOnly,
+        );
+      if (explicit) return explicit;
+
+      const placeholder = Array.from(document.querySelectorAll('textarea, input, div, span, p'))
+        .find((candidate): candidate is HTMLElement => {
+          if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+          return /此刻你想要分享|分享/.test(candidate.innerText ?? candidate.getAttribute('placeholder') ?? '');
+        });
+      if (placeholder) {
+        click(placeholder);
+        const active = document.activeElement;
+        if ((active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) && isVisible(active) && !active.disabled && !active.readOnly) {
+          return active;
+        }
+      }
+      return null;
+    };
+
+    const poll = (): void => {
+      const composer = findComposer();
+      if (composer) {
+        resolve(fillTextarea(composer));
+        return;
+      }
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillZsxqComposer(
+  text: string,
+  successSelector: string,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let clickedAt = 0;
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const click = (target: HTMLElement): void => {
+      const clickable = target.closest('button, a, [role="button"], [tabindex], label, div') as HTMLElement | null ?? target;
+      clickable.focus();
+      const rect = clickable.getBoundingClientRect();
+      const x = rect.left + Math.min(Math.max(rect.width * 0.25, 16), Math.max(rect.width - 16, 16));
+      const y = rect.top + rect.height / 2;
+      const shared = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+      clickable.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      clickable.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      clickable.click();
+    };
+
+    const fill = (target: HTMLElement): boolean => {
+      target.focus();
+      const selection = window.getSelection();
+      if (selection) {
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      let inserted = false;
+      try {
+        inserted = document.execCommand('insertText', false, text);
+      } catch {
+        inserted = false;
+      }
+      if (!inserted) target.textContent = text;
+      target.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+      target.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      return (target.textContent ?? '').replace(/\s+/g, ' ').trim().includes(text.replace(/\s+/g, ' ').trim().slice(0, 6));
+    };
+
+    const findComposer = (): HTMLElement | null => {
+      const explicit = Array.from(document.querySelectorAll(successSelector))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate));
+      if (explicit) return explicit;
+
+      return Array.from(document.querySelectorAll('div, span, p, button'))
+        .find((candidate): candidate is HTMLElement => {
+          if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+          return /点击发表主题|发表主题/.test(candidate.innerText ?? candidate.textContent ?? '');
+        }) ?? null;
+    };
+
+    const poll = (): void => {
+      const composer = Array.from(document.querySelectorAll(successSelector))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate));
+      if (composer) {
+        resolve(fill(composer));
+        return;
+      }
+
+      const placeholder = findComposer();
+      if (placeholder && Date.now() - clickedAt > 600) {
+        clickedAt = Date.now();
+        click(placeholder);
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillZsxqArticle(
+  title: string,
+  body: string,
+  html: string,
+  waitMs: number,
+): Promise<{ titleFilled: boolean; bodyFilled: boolean }> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+    };
+
+    const setInputValue = (el: HTMLInputElement, value: string): boolean => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(el, value);
+      else el.value = value;
+      const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+      if (tracker) tracker.setValue('');
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return (el.value ?? '').trim() === value.trim();
+    };
+
+    const fillEditor = (el: HTMLElement): boolean => {
+      const doc = el.ownerDocument;
+      const win = doc.defaultView ?? window;
+      el.focus();
+      const selection = win.getSelection();
+      if (selection) {
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      doc.execCommand('delete', false);
+      if (selection) {
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      el.innerHTML = html.trim() || `<p>${body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`;
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: body }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: body }));
+      return (el.textContent ?? '').replace(/\s+/g, ' ').trim().length > 0;
+    };
+
+    const poll = () => {
+      const titleInput = Array.from(document.querySelectorAll('input[placeholder*="请在这里输入标题"], input[placeholder*="标题"]'))
+        .find((candidate): candidate is HTMLInputElement => candidate instanceof HTMLInputElement && isVisible(candidate)) ?? null;
+      const bodyEditor = Array.from(document.querySelectorAll('div.ql-editor[contenteditable="true"], div[contenteditable="true"][data-placeholder*="从这里开始输入正文"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      if ((!title.trim() || titleInput) && bodyEditor) {
+        const titleFilled = !title.trim() || (titleInput ? setInputValue(titleInput, title) : false);
+        const bodyFilled = fillEditor(bodyEditor);
+        resolve({ titleFilled, bodyFilled });
+        return;
+      }
+      if (Date.now() - start > waitMs) {
+        resolve({ titleFilled: !title.trim(), bodyFilled: false });
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
 function mainWorldFillTitleField(selector: string, text: string, waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedTarget = text.replace(/\s+/g, ' ').trim();
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -3572,11 +4981,35 @@ function mainWorldFillTitleField(selector: string, text: string, waitMs: number)
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
         return !el.disabled && !el.readOnly;
       }
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        const writableCandidate = el as HTMLElement & { disabled?: boolean; readOnly?: boolean };
+        return !writableCandidate.disabled && !writableCandidate.readOnly;
+      }
       return el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox';
     };
 
-    const normalizeWritable = (el: HTMLElement): HTMLElement | null =>
-      (el.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null) ?? el;
+    const normalizeWritable = (el: HTMLElement): HTMLElement | null => {
+      if (el.matches('body[contenteditable="true"]')) return el;
+      const fromClosest = el.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null;
+      if (fromClosest) return fromClosest;
+      const shadowRoot = el.shadowRoot ?? null;
+      if (shadowRoot) {
+        const shadowWritable = shadowRoot.querySelector('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"]');
+        if (shadowWritable instanceof HTMLElement) return shadowWritable;
+      }
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') return el;
+      return el;
+    };
+
+    const readValue = (el: HTMLElement): string => {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        return el.value ?? '';
+      }
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        return String((el as HTMLInputElement & { value: string }).value ?? '');
+      }
+      return el.textContent ?? '';
+    };
 
     const scoreTitleCandidate = (el: HTMLElement): number => {
       const rect = el.getBoundingClientRect();
@@ -3605,15 +5038,7 @@ function mainWorldFillTitleField(selector: string, text: string, waitMs: number)
         return explicit.sort((a, b) => scoreTitleCandidate(a) - scoreTitleCandidate(b))[0] ?? null;
       }
 
-      const fallback = Array.from(
-        doc.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"]'),
-      ).filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate) && isWritable(candidate));
-
-      if (fallback.length === 0) return null;
-
-      const topCandidates = fallback.filter((candidate) => candidate.getBoundingClientRect().top < window.innerHeight * 0.5);
-      const pool = topCandidates.length > 0 ? topCandidates : fallback;
-      return pool.sort((a, b) => scoreTitleCandidate(a) - scoreTitleCandidate(b))[0] ?? null;
+      return null;
     };
 
     const poll = () => {
@@ -3633,6 +5058,11 @@ function mainWorldFillTitleField(selector: string, text: string, waitMs: number)
       if (el) {
         const ownerDoc = el.ownerDocument;
         const ownerWin = ownerDoc.defaultView ?? window;
+        const currentValue = readValue(el).replace(/\s+/g, ' ').trim();
+        if (currentValue === normalizedTarget) {
+          resolve(true);
+          return;
+        }
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
           const proto = el instanceof HTMLTextAreaElement
             ? HTMLTextAreaElement.prototype
@@ -3648,6 +5078,19 @@ function mainWorldFillTitleField(selector: string, text: string, waitMs: number)
           return;
         }
 
+        if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+          try {
+            (el as HTMLInputElement & { value: string }).value = text;
+          } catch {
+            // Fall through to text-based fill below if direct assignment is rejected.
+          }
+          el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          resolve(true);
+          return;
+        }
+
         el.focus();
         setTimeout(() => {
           const sel = ownerWin.getSelection();
@@ -3657,6 +5100,8 @@ function mainWorldFillTitleField(selector: string, text: string, waitMs: number)
             sel.removeAllRanges();
             sel.addRange(range);
           }
+          ownerDoc.execCommand('delete', false);
+          el.textContent = '';
           if (!ownerDoc.execCommand('insertText', false, text)) {
             el.textContent = text;
             el.dispatchEvent(new InputEvent('beforeinput', {
@@ -3690,6 +5135,7 @@ function mainWorldFillTitleField(selector: string, text: string, waitMs: number)
 function mainWorldFillArticleContentField(selector: string, text: string, waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedTarget = text.replace(/\s+/g, ' ').trim();
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -3716,11 +5162,25 @@ function mainWorldFillArticleContentField(selector: string, text: string, waitMs
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
         return !el.disabled && !el.readOnly;
       }
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        const writableCandidate = el as HTMLElement & { disabled?: boolean; readOnly?: boolean };
+        return !writableCandidate.disabled && !writableCandidate.readOnly;
+      }
       return el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox';
     };
 
-    const normalizeWritable = (el: HTMLElement): HTMLElement | null =>
-      (el.closest('input, textarea, [contenteditable="true"], [role="textbox"]') as HTMLElement | null) ?? el;
+    const normalizeWritable = (el: HTMLElement): HTMLElement | null => {
+      if (el.matches('body[contenteditable="true"]')) return el;
+      const fromClosest = el.closest('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"]') as HTMLElement | null;
+      if (fromClosest) return fromClosest;
+      const shadowRoot = el.shadowRoot ?? null;
+      if (shadowRoot) {
+        const shadowWritable = shadowRoot.querySelector('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"]');
+        if (shadowWritable instanceof HTMLElement) return shadowWritable;
+      }
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') return el;
+      return el;
+    };
 
     const isTitleLike = (el: HTMLElement): boolean => {
       const meta = [
@@ -3730,7 +5190,17 @@ function mainWorldFillArticleContentField(selector: string, text: string, waitMs
         el.getAttribute('title') ?? '',
         el.textContent ?? '',
       ].join(' ').toLowerCase();
-      return /标题|title|headline/.test(meta);
+      return /标题|title|headline|请输入标题|文章标题|请在这里输入标题|好的标题/.test(meta);
+    };
+
+    const readValue = (el: HTMLElement): string => {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        return el.value ?? '';
+      }
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        return String((el as HTMLInputElement & { value: string }).value ?? '');
+      }
+      return el.textContent ?? '';
     };
 
     const scoreCandidate = (el: HTMLElement): number => {
@@ -3749,6 +5219,11 @@ function mainWorldFillArticleContentField(selector: string, text: string, waitMs
     const fillElement = (el: HTMLElement): void => {
       const ownerDoc = el.ownerDocument;
       const ownerWin = ownerDoc.defaultView ?? window;
+      const currentValue = readValue(el).replace(/\s+/g, ' ').trim();
+      if (currentValue === normalizedTarget) {
+        resolve(true);
+        return;
+      }
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
         const proto = el instanceof HTMLTextAreaElement
           ? HTMLTextAreaElement.prototype
@@ -3758,6 +5233,24 @@ function mainWorldFillArticleContentField(selector: string, text: string, waitMs
         else el.value = text;
         const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
         if (tracker) tracker.setValue('');
+        el.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: 'insertText',
+          data: text,
+        }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        resolve(true);
+        return;
+      }
+
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        try {
+          (el as HTMLInputElement & { value: string }).value = text;
+        } catch {
+          // Fall through to text-based fill below if direct assignment is rejected.
+        }
         el.dispatchEvent(new InputEvent('beforeinput', {
           bubbles: true,
           cancelable: true,
@@ -3780,6 +5273,8 @@ function mainWorldFillArticleContentField(selector: string, text: string, waitMs
           sel.addRange(range);
         }
 
+        ownerDoc.execCommand('delete', false);
+        el.textContent = '';
         if (!ownerDoc.execCommand('insertText', false, text)) {
           el.textContent = text;
           el.dispatchEvent(new InputEvent('beforeinput', {
@@ -3854,6 +5349,7 @@ function mainWorldPasteMarkdownField(
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedTarget = markdownText.replace(/\s+/g, ' ').trim();
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -3930,6 +5426,11 @@ function mainWorldPasteMarkdownField(
     const fill = (el: HTMLElement) => {
       const ownerDoc = el.ownerDocument;
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        const currentValue = (el.value ?? '').replace(/\s+/g, ' ').trim();
+        if (currentValue === normalizedTarget) {
+          resolve(true);
+          return;
+        }
         const proto = el instanceof HTMLTextAreaElement
           ? HTMLTextAreaElement.prototype
           : HTMLInputElement.prototype;
@@ -3956,7 +5457,14 @@ function mainWorldPasteMarkdownField(
 
       el.focus();
       setTimeout(() => {
+        const currentValue = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (currentValue === normalizedTarget) {
+          resolve(true);
+          return;
+        }
         setSelectionToEnd(el);
+        ownerDoc.execCommand('delete', false);
+        el.textContent = '';
         const beforeText = el.textContent ?? '';
         const beforeHtml = el.innerHTML;
 
@@ -4035,9 +5543,33 @@ function mainWorldFillBilibiliArticle(
   markdownText: string,
   htmlText: string,
   waitMs: number,
-): Promise<boolean> {
+): Promise<MainWorldArticleFillResult> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedExpectedText = (() => {
+      if (htmlText.trim()) {
+        const probe = document.createElement('div');
+        probe.innerHTML = htmlText;
+        const plain = (probe.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (plain) return plain;
+      }
+      return markdownText.replace(/\s+/g, ' ').trim();
+    })();
+    const expectedProbe = normalizedExpectedText.slice(0, Math.min(12, normalizedExpectedText.length));
+    const fallbackHtml =
+      htmlText.trim() ||
+      markdownText
+        .split(/\n{2,}/)
+        .map((chunk) => chunk.trim())
+        .filter(Boolean)
+        .map(
+          (chunk) =>
+            `<p>${chunk
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/\n/g, '<br>')}</p>`,
+        )
+        .join('');
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -4046,7 +5578,22 @@ function mainWorldFillBilibiliArticle(
       return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
     };
 
-    const setTextLikeValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    const createPasteEvent = (dt: DataTransfer): Event => {
+      try {
+        return new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        });
+      } catch {
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: dt });
+        Object.defineProperty(event, 'dataTransfer', { value: dt });
+        return event;
+      }
+    };
+
+    const setTextLikeValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean => {
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       if (setter) setter.call(el, value);
@@ -4057,6 +5604,7 @@ function mainWorldFillBilibiliArticle(
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+      return (el.value ?? '').replace(/\s+/g, ' ').trim().includes(value.replace(/\s+/g, ' ').trim().slice(0, 8));
     };
 
     const click = (el: HTMLElement) => {
@@ -4068,10 +5616,210 @@ function mainWorldFillBilibiliArticle(
       el.click();
     };
 
-    const fillRich = (el: HTMLElement): boolean => {
+    const pickActiveBody = (): HTMLElement | null => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement &&
+          active.matches('div.tiptap.ProseMirror.eva3-editor[contenteditable="true"], div.tiptap.ProseMirror[contenteditable="true"], div[role="textbox"][contenteditable="true"]') &&
+          isVisible(active)) {
+        return active;
+      }
+      return null;
+    };
+
+    const readNormalizedText = (el: HTMLElement): string =>
+      (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    const resolveProseMirrorController = (root: HTMLElement): {
+      editor?: {
+        view?: unknown;
+        commands?: Record<string, (...args: any[]) => unknown>;
+        chain?: () => Record<string, (...args: any[]) => unknown>;
+      };
+      view?: {
+        state?: {
+          doc?: { content?: { size?: number } };
+          tr?: {
+            delete?: (from: number, to: number) => unknown;
+            insert?: (pos: number, content: unknown) => unknown;
+            insertText?: (text: string, from?: number, to?: number) => unknown;
+            scrollIntoView?: () => unknown;
+          };
+        };
+        dispatch?: (tr: unknown) => void;
+        focus?: () => void;
+        someProp?: (name: string, f: (value: unknown) => unknown) => unknown;
+      };
+    } | null => {
+      const nodes: HTMLElement[] = [];
+      let current: HTMLElement | null = root;
+      for (let depth = 0; current && depth < 4; depth += 1) {
+        nodes.push(current);
+        current = current.parentElement;
+      }
+      nodes.push(...Array.from(root.querySelectorAll('*')).filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement));
+
+      for (const candidate of nodes) {
+        const directView = (candidate as HTMLElement & { pmViewDesc?: { view?: unknown } }).pmViewDesc?.view;
+        if (directView && typeof (directView as { dispatch?: unknown }).dispatch === 'function') {
+          return { view: directView as { dispatch?: (tr: unknown) => void; focus?: () => void; someProp?: (name: string, f: (value: unknown) => unknown) => unknown; state?: { doc?: { content?: { size?: number } }; tr?: { delete?: (from: number, to: number) => unknown; insert?: (pos: number, content: unknown) => unknown; insertText?: (text: string, from?: number, to?: number) => unknown; scrollIntoView?: () => unknown } } } };
+        }
+
+        const anyCandidate = candidate as HTMLElement & Record<string, unknown> & {
+          __tiptapEditor?: unknown;
+          editor?: unknown;
+          __vueParentComponent?: {
+            ctx?: Record<string, unknown>;
+            proxy?: Record<string, unknown>;
+            setupState?: Record<string, unknown>;
+            exposed?: Record<string, unknown>;
+          };
+        };
+        const maybeEditors = [
+          anyCandidate.__tiptapEditor,
+          anyCandidate.editor,
+          anyCandidate.__vueParentComponent?.ctx?.editor,
+          anyCandidate.__vueParentComponent?.proxy?.editor,
+          anyCandidate.__vueParentComponent?.setupState?.editor,
+          anyCandidate.__vueParentComponent?.exposed?.editor,
+          anyCandidate.__vueParentComponent?.ctx?.$,
+        ];
+        for (const maybeEditor of maybeEditors) {
+          if (!maybeEditor || typeof maybeEditor !== 'object') continue;
+          const editor = maybeEditor as {
+            view?: unknown;
+            commands?: Record<string, (...args: any[]) => unknown>;
+            chain?: () => Record<string, (...args: any[]) => unknown>;
+          };
+          if (
+            typeof editor.commands?.setContent === 'function' ||
+            typeof editor.commands?.insertContent === 'function' ||
+            typeof editor.chain === 'function' ||
+            (editor.view && typeof (editor.view as { dispatch?: unknown }).dispatch === 'function')
+          ) {
+            return {
+              editor,
+              view: (editor.view && typeof (editor.view as { dispatch?: unknown }).dispatch === 'function'
+                ? editor.view
+                : undefined) as {
+                dispatch?: (tr: unknown) => void;
+                focus?: () => void;
+                someProp?: (name: string, f: (value: unknown) => unknown) => unknown;
+                state?: {
+                  doc?: { content?: { size?: number } };
+                  tr?: {
+                    delete?: (from: number, to: number) => unknown;
+                    insert?: (pos: number, content: unknown) => unknown;
+                    insertText?: (text: string, from?: number, to?: number) => unknown;
+                    scrollIntoView?: () => unknown;
+                  };
+                };
+              } | undefined,
+            };
+          }
+        }
+      }
+
+      return null;
+    };
+
+    const replaceViaProseMirrorController = (el: HTMLElement): boolean => {
+      const controller = resolveProseMirrorController(el);
+      if (!controller) return false;
+      const editorPayload = fallbackHtml || `<p>${markdownText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`;
+
+      const editor = controller.editor;
+      if (editor) {
+        try {
+          editor.commands?.focus?.();
+          editor.commands?.clearContent?.(true);
+          if (typeof editor.commands?.setContent === 'function') {
+            editor.commands.setContent(editorPayload, false);
+            return true;
+          }
+          if (typeof editor.commands?.insertContent === 'function') {
+            editor.commands.insertContent(editorPayload);
+            return true;
+          }
+          if (typeof editor.chain === 'function') {
+            const chain = editor.chain();
+            if (typeof chain.focus === 'function') chain.focus();
+            if (typeof chain.clearContent === 'function') chain.clearContent(true);
+            if (typeof chain.setContent === 'function') {
+              const chained = chain.setContent(editorPayload, false);
+              if (typeof chained?.run === 'function') chained.run();
+              return true;
+            }
+            if (typeof chain.insertContent === 'function') {
+              const chained = chain.insertContent(editorPayload);
+              if (typeof chained?.run === 'function') chained.run();
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to view-level insertion.
+        }
+      }
+
+      const view = controller.view;
+      if (!view?.dispatch || !view.state?.tr) return false;
+
+      try {
+        let parser: {
+          parseSlice?: (dom: Node, options?: Record<string, unknown>) => { content?: unknown };
+          parse?: (dom: Node, options?: Record<string, unknown>) => { content?: unknown };
+        } | null = null;
+        if (typeof view.someProp === 'function') {
+          view.someProp('clipboardParser', (value) => {
+            parser = value as typeof parser;
+            return value;
+          });
+          if (!parser) {
+            view.someProp('domParser', (value) => {
+              parser = value as typeof parser;
+              return value;
+            });
+          }
+        }
+
+        const docSize = Number(view.state.doc?.content?.size ?? 0);
+        const tr = view.state.tr;
+        tr.delete?.(0, docSize);
+
+        const wrapper = el.ownerDocument.createElement('div');
+        wrapper.innerHTML = editorPayload;
+        const parsedSlice = parser?.parseSlice?.(wrapper, { preserveWhitespace: true });
+        const parsedDoc = !parsedSlice ? parser?.parse?.(wrapper, { preserveWhitespace: true }) : null;
+        const parsedContent = parsedSlice?.content ?? parsedDoc?.content;
+
+        if (parsedContent && typeof tr.insert === 'function') {
+          tr.insert(0, parsedContent);
+        } else if (typeof tr.insertText === 'function') {
+          tr.insertText(markdownText, 0, 0);
+        } else {
+          return false;
+        }
+
+        view.dispatch(typeof tr.scrollIntoView === 'function' ? tr.scrollIntoView() : tr);
+        view.focus?.();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const fillRich = async (el: HTMLElement): Promise<boolean> => {
       const ownerDoc = el.ownerDocument;
       const ownerWin = ownerDoc.defaultView ?? window;
+      click(el);
       el.focus();
+      if (replaceViaProseMirrorController(el)) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        const actualText = readNormalizedText(el);
+        if (actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe))) {
+          return true;
+        }
+      }
+
       const sel = ownerWin.getSelection();
       if (sel) {
         const range = ownerDoc.createRange();
@@ -4080,44 +5828,78 @@ function mainWorldFillBilibiliArticle(
         sel.removeAllRanges();
         sel.addRange(range);
       }
+      ownerDoc.execCommand('delete', false);
+      el.innerHTML = '<p data-placeholder="请输入正文"><br class="ProseMirror-trailingBreak"></p>';
+
+      if (sel) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+
       try {
         const dt = new DataTransfer();
         dt.setData('text/plain', markdownText);
         dt.setData('text/markdown', markdownText);
         dt.setData('text/x-markdown', markdownText);
-        if (htmlText) dt.setData('text/html', htmlText);
-        el.dispatchEvent(new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: dt,
-        }));
+        if (htmlText.trim()) dt.setData('text/html', htmlText);
+        const pasteEvent = createPasteEvent(dt);
+        el.dispatchEvent(pasteEvent);
+        const active = pickActiveBody();
+        if (active && active !== el) active.dispatchEvent(createPasteEvent(dt));
       } catch {
-        // Fall through.
+        // Fall through to execCommand insertion.
       }
-      if ((el.textContent ?? '').trim().length > 0) return true;
-      if (htmlText && ownerDoc.execCommand('insertHTML', false, htmlText)) return true;
-      if (ownerDoc.execCommand('insertText', false, markdownText)) return true;
-      return false;
+
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      let actualText = readNormalizedText(el);
+      if (actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe))) {
+        return true;
+      }
+
+      if (fallbackHtml && ownerDoc.execCommand('insertHTML', false, fallbackHtml)) {
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: markdownText }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: markdownText }));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        actualText = readNormalizedText(el);
+        if (actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe))) {
+          return true;
+        }
+      }
+
+      if (!ownerDoc.execCommand('insertText', false, markdownText)) {
+        el.textContent = markdownText;
+      }
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: markdownText }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: markdownText }));
+      actualText = readNormalizedText(el);
+      return actualText.length > 0 && (expectedProbe.length === 0 || actualText.includes(expectedProbe));
     };
 
     const poll = () => {
-      const titleEl = document.querySelector('textarea.title-input__inner') as HTMLTextAreaElement | null;
-      const richTarget = document.querySelector('div.tiptap.ProseMirror.eva3-editor[contenteditable="true"], div[contenteditable="true"].tiptap.ProseMirror, div[role="textbox"][contenteditable="true"]') as HTMLElement | null;
+      const titleEl = Array.from(document.querySelectorAll('textarea.title-input__inner, textarea[placeholder*="请输入标题"], input[placeholder*="请输入标题"]'))
+        .find((candidate): candidate is HTMLTextAreaElement | HTMLInputElement => (candidate instanceof HTMLTextAreaElement || candidate instanceof HTMLInputElement) && isVisible(candidate)) ?? null;
+      let richTarget = Array.from(document.querySelectorAll('div.tiptap.ProseMirror.eva3-editor[contenteditable="true"], div.tiptap.ProseMirror[contenteditable="true"], div[role="textbox"][contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
 
-      if (titleEl && isVisible(titleEl) && richTarget && isVisible(richTarget)) {
-        if (title) {
-          setTextLikeValue(titleEl, title);
-        }
+      if (richTarget) {
         click(richTarget);
+        richTarget = pickActiveBody() ?? richTarget;
+      }
 
-        const titleOk = !title || (titleEl.value ?? '').includes(title.slice(0, Math.min(8, title.length)));
-        const bodyOk = fillRich(richTarget);
-        resolve(titleOk && bodyOk);
+      if ((!title || titleEl) && richTarget) {
+        void (async () => {
+          const titleOk = !title || (!!titleEl && setTextLikeValue(titleEl, title));
+          const bodyOk = await fillRich(richTarget);
+          resolve({ titleFilled: titleOk, bodyFilled: bodyOk });
+        })();
         return;
       }
 
       if (Date.now() - start > waitMs) {
-        resolve(false);
+        resolve({ titleFilled: !title?.trim(), bodyFilled: false });
         return;
       }
       setTimeout(poll, 120);
@@ -4132,9 +5914,295 @@ function mainWorldFillBaijiahaoArticle(
   markdownText: string,
   htmlText: string,
   waitMs: number,
-): Promise<boolean> {
+): Promise<MainWorldArticleFillResult> {
   return new Promise((resolve) => {
     const start = Date.now();
+    const normalizedBody = (() => {
+      if (htmlText.trim()) {
+        const probe = document.createElement('div');
+        probe.innerHTML = htmlText;
+        return (probe.textContent ?? '').replace(/\s+/g, ' ').trim();
+      }
+      return markdownText.replace(/\s+/g, ' ').trim();
+    })();
+    const bodyProbe = normalizedBody.slice(0, Math.min(12, normalizedBody.length));
+    const fallbackHtml =
+      htmlText.trim() ||
+      markdownText
+        .split(/\n{2,}/)
+        .map((chunk) => chunk.trim())
+        .filter(Boolean)
+        .map(
+          (chunk) =>
+            `<p>${chunk
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/\n/g, '<br>')}</p>`,
+        )
+        .join('');
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLBodyElement) {
+        const ownerWin = el.ownerDocument.defaultView;
+        const frameEl = ownerWin?.frameElement;
+        if (frameEl instanceof HTMLElement) {
+          const style = (ownerWin?.parent ?? window).getComputedStyle(frameEl);
+          const rect = frameEl.getBoundingClientRect();
+          return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+        }
+      }
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+    };
+
+    const normalizeText = (value: string): string =>
+      value.replace(/\s+/g, ' ').trim();
+
+    const createPasteEvent = (dt: DataTransfer): Event => {
+      try {
+        return new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        });
+      } catch {
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: dt });
+        Object.defineProperty(event, 'dataTransfer', { value: dt });
+        return event;
+      }
+    };
+
+    const click = (el: HTMLElement): void => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      el.focus();
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + Math.min(Math.max(rect.width * 0.15, 18), Math.max(rect.width - 18, 18));
+      const y = rect.top + Math.min(Math.max(rect.height * 0.45, 18), Math.max(rect.height - 18, 18));
+      const shared = { bubbles: true, cancelable: true, view: el.ownerDocument.defaultView ?? window, clientX: x, clientY: y, screenX: x, screenY: y };
+      el.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      el.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      el.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      el.click();
+    };
+
+    const setSelection = (el: HTMLElement, mode: 'all' | 'end' = 'all'): void => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+      const selection = ownerWin.getSelection();
+      if (!selection) return;
+      const leaf = (el.querySelector('p, div, span') as HTMLElement | null) ?? el;
+      const targetNode = leaf.firstChild && leaf.firstChild.nodeType === Node.TEXT_NODE ? leaf.firstChild : leaf;
+      const range = ownerDoc.createRange();
+      if (targetNode instanceof Text) {
+        range.setStart(targetNode, mode === 'end' ? targetNode.textContent?.length ?? 0 : 0);
+        range.setEnd(targetNode, mode === 'end' ? targetNode.textContent?.length ?? 0 : targetNode.textContent?.length ?? 0);
+      } else {
+        range.selectNodeContents(targetNode);
+        if (mode === 'end') range.collapse(false);
+      }
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+
+    const fillTitle = async (el: HTMLElement, value: string): Promise<boolean> => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+      click(el);
+      ownerWin.focus();
+      el.focus();
+      setSelection(el, 'all');
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', value);
+        const pasteEvent = createPasteEvent(dt);
+        el.dispatchEvent(pasteEvent);
+        if (ownerDoc.activeElement instanceof HTMLElement && ownerDoc.activeElement !== el) {
+          ownerDoc.activeElement.dispatchEvent(createPasteEvent(dt));
+        }
+      } catch {
+        // Fall through to execCommand insertion.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      let actual = normalizeText(el.textContent ?? '');
+      const expected = normalizeText(value);
+      const probe = expected.slice(0, Math.min(8, expected.length));
+      if (actual === expected || (probe.length > 0 && actual.includes(probe))) {
+        return true;
+      }
+
+      setSelection(el, 'all');
+      if (!ownerDoc.execCommand('delete', false)) el.textContent = '';
+      setSelection(el, 'end');
+      if (!ownerDoc.execCommand('insertText', false, value)) el.textContent = value;
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      actual = normalizeText(el.textContent ?? '');
+      if (actual === expected || (probe.length > 0 && actual.includes(probe))) {
+        return true;
+      }
+
+      el.innerHTML = `<p dir="auto">${value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`;
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      actual = normalizeText(el.textContent ?? '');
+      return actual === expected || (probe.length > 0 && actual.includes(probe));
+    };
+
+    const fillBody = async (el: HTMLElement): Promise<boolean> => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+      const root = el instanceof HTMLBodyElement
+        ? el
+        : (ownerDoc.body instanceof HTMLElement && ownerDoc.body.getAttribute('contenteditable') === 'true'
+          ? ownerDoc.body
+          : el);
+
+      ownerWin.focus();
+      click(root);
+      root.focus();
+      setSelection(root, 'all');
+      try {
+        ownerDoc.execCommand('delete', false);
+      } catch {
+        root.innerHTML = '';
+      }
+      setSelection(root, 'end');
+
+      try {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', markdownText);
+        dt.setData('text/markdown', markdownText);
+        dt.setData('text/x-markdown', markdownText);
+        if (htmlText.trim()) dt.setData('text/html', htmlText);
+        const pasteEvent = createPasteEvent(dt);
+        root.dispatchEvent(pasteEvent);
+        if (ownerDoc.activeElement instanceof HTMLElement && ownerDoc.activeElement !== root) {
+          ownerDoc.activeElement.dispatchEvent(createPasteEvent(dt));
+        }
+        root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: markdownText }));
+      } catch {
+        // Fall through.
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      let actual = normalizeText(root.textContent ?? '');
+      if (actual.length > 0 && (bodyProbe.length === 0 || actual.includes(bodyProbe))) {
+        return true;
+      }
+
+      if (fallbackHtml && ownerDoc.execCommand('insertHTML', false, fallbackHtml)) {
+        root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: markdownText }));
+        root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: markdownText }));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        actual = normalizeText(root.textContent ?? '');
+        if (actual.length > 0 && (bodyProbe.length === 0 || actual.includes(bodyProbe))) {
+          return true;
+        }
+      }
+
+      if (ownerDoc.execCommand('insertText', false, markdownText)) {
+        root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: markdownText }));
+        root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: markdownText }));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        actual = normalizeText(root.textContent ?? '');
+        if (actual.length > 0 && (bodyProbe.length === 0 || actual.includes(bodyProbe))) {
+          return true;
+        }
+      }
+
+      root.innerHTML = fallbackHtml;
+      root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: markdownText }));
+      root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: markdownText }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      actual = normalizeText(root.textContent ?? '');
+      return actual.length > 0 && (bodyProbe.length === 0 || actual.includes(bodyProbe));
+    };
+
+    const findBodyTargetInDocument = (doc: Document): HTMLElement | null => {
+      const directBody = Array.from(doc.querySelectorAll('body.view.news-editor-pc[contenteditable="true"], body[contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      if (directBody) return directBody;
+
+      const diagnoseParagraph = Array.from(doc.querySelectorAll('p[data-diagnose-id]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      if (!diagnoseParagraph) return null;
+
+      const ownerBody = diagnoseParagraph.ownerDocument.body;
+      if (ownerBody instanceof HTMLElement && ownerBody.getAttribute('contenteditable') === 'true' && isVisible(ownerBody)) {
+        return ownerBody;
+      }
+
+      return diagnoseParagraph;
+    };
+
+    const poll = () => {
+      const titleTarget = Array.from(document.querySelectorAll('div[data-lexical-editor="true"][contenteditable="true"]'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .sort((left, right) => {
+          const leftRect = left.getBoundingClientRect();
+          const rightRect = right.getBoundingClientRect();
+          return leftRect.top - rightRect.top || leftRect.left - rightRect.left;
+        })[0] ?? null;
+      const bodyTarget = findBodyTargetInDocument(document) ?? Array.from(document.querySelectorAll('iframe'))
+        .filter((frame): frame is HTMLIFrameElement => frame instanceof HTMLIFrameElement)
+        .map((frame) => {
+          try {
+            const doc = frame.contentDocument;
+            if (!doc) return null;
+            return findBodyTargetInDocument(doc);
+          } catch {
+            return null;
+          }
+        })
+        .find((candidate): candidate is HTMLElement => !!candidate) ?? null;
+
+      if ((!title || titleTarget) && bodyTarget) {
+        void (async () => {
+          const titleOk = !title || (titleTarget ? await fillTitle(titleTarget, title) : false);
+          const bodyOk = await fillBody(bodyTarget);
+          resolve({ titleFilled: titleOk, bodyFilled: bodyOk });
+        })();
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve({ titleFilled: !title?.trim(), bodyFilled: false });
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillWordpressArticle(
+  title: string | undefined,
+  markdownText: string,
+  htmlText: string,
+  waitMs: number,
+): Promise<MainWorldArticleFillResult> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const apiWaitUntil = start + Math.min(Math.max(Math.floor(waitMs * 0.5), 1_500), 4_500);
+    const normalizedBody = (() => {
+      if (htmlText.trim()) {
+        const probe = document.createElement('div');
+        probe.innerHTML = htmlText;
+        return (probe.textContent ?? '').replace(/\s+/g, ' ').trim();
+      }
+      return markdownText.replace(/\s+/g, ' ').trim();
+    })();
+    const bodyProbe = normalizedBody.slice(0, Math.min(12, normalizedBody.length));
 
     const isVisible = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
@@ -4143,112 +6211,200 @@ function mainWorldFillBaijiahaoArticle(
       return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
     };
 
-    const click = (el: HTMLElement) => {
-      el.scrollIntoView({ block: 'center', behavior: 'instant' });
-      el.focus();
-      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, button: 0 }));
-      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, button: 0 }));
-      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, button: 0 }));
-      el.click();
+    const stripHtml = (value: string): string =>
+      value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const hasWordpressApi = (): boolean => {
+      const wpApi = (window as typeof window & {
+        wp?: {
+          data?: {
+            dispatch?: (storeName: string) => Record<string, (...args: any[]) => unknown>;
+            select?: (storeName: string) => Record<string, (...args: any[]) => unknown>;
+          };
+          blocks?: {
+            parse?: (html: string) => any[];
+            createBlock?: (name: string, attributes?: Record<string, unknown>) => any;
+          };
+        };
+      }).wp;
+      return Boolean(wpApi?.data?.dispatch && wpApi.data.select && wpApi.blocks?.createBlock);
     };
 
-    const resolveActiveWritable = (doc: Document = document): HTMLElement | null => {
-      const active = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
-      return (active?.closest('[contenteditable="true"], [role="textbox"], input, textarea, body[contenteditable="true"]') as HTMLElement | null) ?? active;
-    };
+    const fillWithWordpressApi = (): MainWorldArticleFillResult | null => {
+      const wpApi = (window as typeof window & {
+        wp?: {
+          data?: {
+            dispatch?: (storeName: string) => Record<string, (...args: any[]) => unknown>;
+            select?: (storeName: string) => Record<string, (...args: any[]) => unknown>;
+          };
+          blocks?: {
+            parse?: (html: string) => any[];
+            createBlock?: (name: string, attributes?: Record<string, unknown>) => any;
+          };
+        };
+      }).wp;
 
-    const fillWritable = (el: HTMLElement, value: string, preferMarkdown: boolean): boolean => {
-      const ownerDoc = el.ownerDocument;
-      const ownerWin = ownerDoc.defaultView ?? window;
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-        if (setter) setter.call(el, value);
-        else el.value = value;
-        const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
-        if (tracker) tracker.setValue('');
-        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
-        el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
+      if (!wpApi?.data?.dispatch || !wpApi.data.select || !wpApi.blocks) {
+        return null;
       }
 
+      try {
+        const editorDispatch = wpApi.data.dispatch('core/editor');
+        const editorSelect = wpApi.data.select('core/editor');
+        const blockDispatch = wpApi.data.dispatch('core/block-editor');
+        const blockSelect = wpApi.data.select('core/block-editor');
+        const createBlock = wpApi.blocks.createBlock;
+
+        if (!blockDispatch || !blockSelect || typeof createBlock !== 'function') {
+          return { titleFilled: !title?.trim(), bodyFilled: false };
+        }
+
+        if (title && typeof editorDispatch.editPost === 'function') {
+          editorDispatch.editPost({ title });
+        }
+
+        const parsedBlocks =
+          htmlText.trim() && typeof wpApi.blocks.parse === 'function'
+            ? wpApi.blocks.parse(htmlText).filter(Boolean)
+            : [];
+
+        const fallbackBlocks = markdownText
+          .split(/\n{2,}/)
+          .map((chunk) => chunk.trim())
+          .filter(Boolean)
+          .map((chunk) =>
+            createBlock('core/paragraph', {
+              content: chunk
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/\n/g, '<br>'),
+            }),
+          );
+
+        const nextBlocks = parsedBlocks.length > 0 ? parsedBlocks : fallbackBlocks;
+        if (nextBlocks.length === 0) {
+          return { titleFilled: !title?.trim(), bodyFilled: false };
+        }
+
+        const existingBlocks = Array.isArray(blockSelect.getBlocks?.()) ? blockSelect.getBlocks() : [];
+        const existingIds = existingBlocks
+          .map((block: { clientId?: string }) => block?.clientId)
+          .filter((clientId: string | undefined): clientId is string => Boolean(clientId));
+
+        if (existingIds.length > 0 && typeof blockDispatch.replaceBlocks === 'function') {
+          blockDispatch.replaceBlocks(existingIds, nextBlocks);
+        } else if (typeof blockDispatch.resetBlocks === 'function') {
+          blockDispatch.resetBlocks(nextBlocks);
+        } else if (typeof blockDispatch.insertBlocks === 'function') {
+          blockDispatch.insertBlocks(nextBlocks, 0);
+        } else {
+          return { titleFilled: !title?.trim(), bodyFilled: false };
+        }
+
+        const storedTitle = String(editorSelect.getEditedPostAttribute?.('title') ?? '').trim();
+        const insertedBlocks = Array.isArray(blockSelect.getBlocks?.()) ? blockSelect.getBlocks() : [];
+        const combinedBody = insertedBlocks
+          .map((block: {
+          attributes?: { content?: string };
+          originalContent?: string;
+          innerBlocks?: Array<{ attributes?: { content?: string }; originalContent?: string }>;
+        }) => {
+            const nestedContent = Array.isArray(block?.innerBlocks)
+              ? block.innerBlocks
+                  .map((child) => [child?.attributes?.content ?? '', child?.originalContent ?? ''].join(' ').trim())
+                  .join(' ')
+              : '';
+            const content = [
+            block?.attributes?.content ?? '',
+            block?.originalContent ?? '',
+              nestedContent,
+            ]
+              .join(' ')
+              .trim();
+            return stripHtml(content);
+          })
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const titleOk = !title || storedTitle.includes(title.slice(0, Math.min(8, title.length)));
+        const bodyOk = combinedBody.length > 0 && (bodyProbe.length === 0 || combinedBody.includes(bodyProbe));
+        return { titleFilled: titleOk, bodyFilled: bodyOk };
+      } catch {
+        return { titleFilled: !title?.trim(), bodyFilled: false };
+      }
+    };
+
+    const fillBlock = (el: HTMLElement, value: string, preferHtml = false): boolean => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
       el.focus();
       const sel = ownerWin.getSelection();
       if (sel) {
         const range = ownerDoc.createRange();
         range.selectNodeContents(el);
-        range.collapse(false);
         sel.removeAllRanges();
         sel.addRange(range);
       }
-
-      if (preferMarkdown) {
+      if (!ownerDoc.execCommand('delete', false)) el.textContent = '';
+      let inserted = false;
+      if (preferHtml && htmlText.trim()) {
         try {
           const dt = new DataTransfer();
           dt.setData('text/plain', markdownText);
-          dt.setData('text/markdown', markdownText);
-          dt.setData('text/x-markdown', markdownText);
-          if (htmlText) dt.setData('text/html', htmlText);
+          dt.setData('text/html', htmlText);
           el.dispatchEvent(new ClipboardEvent('paste', {
             bubbles: true,
             cancelable: true,
             clipboardData: dt,
           }));
+          inserted = (el.textContent ?? '').replace(/\s+/g, ' ').trim().length > 0;
         } catch {
-          // Fall through.
+          // Fall through to execCommand insertion below.
         }
-        if ((el.textContent ?? '').trim().length > 0) return true;
-        if (htmlText && ownerDoc.execCommand('insertHTML', false, htmlText)) return true;
-        if (ownerDoc.execCommand('insertText', false, markdownText)) return true;
-        return false;
+
+        if (!inserted && ownerDoc.execCommand('insertHTML', false, htmlText)) {
+          inserted = (el.textContent ?? '').replace(/\s+/g, ' ').trim().length > 0;
+        }
       }
 
-      if (ownerDoc.execCommand('insertText', false, value)) return true;
-      el.textContent = value;
-      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
-      return true;
+      if (!inserted && !ownerDoc.execCommand('insertText', false, value)) el.textContent = value;
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: preferHtml ? 'insertFromPaste' : 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: preferHtml ? 'insertFromPaste' : 'insertText', data: value }));
+      return (el.textContent ?? '').replace(/\s+/g, ' ').trim().length > 0;
     };
 
     const poll = () => {
-      const titleTarget = document.querySelector('div[data-lexical-editor="true"][contenteditable="true"]') as HTMLElement | null;
-      let bodyDoc: Document | null = null;
-      let bodyTarget: HTMLElement | null = null;
+      const titleTarget = Array.from(document.querySelectorAll('h1.editor-post-title__input[contenteditable="true"], h1[aria-label="Add title"][contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      const bodyTarget = Array.from(document.querySelectorAll('p.block-editor-rich-text__editable[contenteditable="true"], p[role="document"][contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      if ((!title || titleTarget) && bodyTarget) {
+        const apiReady = hasWordpressApi();
+        if (!apiReady && Date.now() < apiWaitUntil) {
+          setTimeout(poll, 120);
+          return;
+        }
 
-      for (const frame of Array.from(document.querySelectorAll('iframe'))) {
-        try {
-          const doc = frame.contentDocument;
-          if (!doc) continue;
-          const body = doc.querySelector('body.view.news-editor-pc[contenteditable="true"], body[contenteditable="true"]');
-          if (body instanceof HTMLElement) {
-            bodyDoc = doc;
-            bodyTarget = body;
-            break;
+        if (apiReady) {
+          const apiResult = fillWithWordpressApi();
+          if (apiResult && ((!title || apiResult.titleFilled) && apiResult.bodyFilled)) {
+            resolve(apiResult);
+            return;
           }
-        } catch {
-          // Ignore cross-origin iframes.
-        }
-      }
-
-      if (titleTarget && isVisible(titleTarget) && bodyTarget && isVisible(bodyTarget)) {
-        let titleOk = true;
-        if (title) {
-          click(titleTarget);
-          const focusedTitleTarget = resolveActiveWritable();
-          titleOk = !!focusedTitleTarget && fillWritable(focusedTitleTarget, title, false);
+          if (Date.now() < apiWaitUntil) {
+            setTimeout(poll, 120);
+            return;
+          }
         }
 
-        click(bodyTarget);
-        const focusedBodyTarget = bodyDoc ? resolveActiveWritable(bodyDoc) : bodyTarget;
-        const bodyOk = !!focusedBodyTarget && fillWritable(focusedBodyTarget, markdownText, true);
-        resolve(titleOk && bodyOk);
+        const titleOk = !title || (titleTarget ? fillBlock(titleTarget, title) : false);
+        const bodyOk = fillBlock(bodyTarget, markdownText, true);
+        resolve({ titleFilled: titleOk, bodyFilled: bodyOk });
         return;
       }
-
       if (Date.now() - start > waitMs) {
-        resolve(false);
+        resolve({ titleFilled: !title?.trim(), bodyFilled: false });
         return;
       }
       setTimeout(poll, 120);
@@ -4283,8 +6439,538 @@ function mainWorldFillCsdnArticle(
       return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
     };
 
-    const setTitle = (el: HTMLTextAreaElement, value: string) => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    const buildFallbackHtml = (): string => {
+      if (htmlText && htmlText.trim().length > 0) return htmlText;
+      return markdownText
+        .split(/\n{2,}/)
+        .map((chunk) => `<p>${chunk.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`)
+        .join('');
+    };
+
+    const resolveBodyFromFrame = (frame: HTMLIFrameElement): HTMLBodyElement | null => {
+      try {
+        const doc = frame.contentDocument;
+        if (!doc) return null;
+        const explicit = doc.querySelector('body.htmledit_views[contenteditable="true"], body.cke_editable[contenteditable="true"], body[contenteditable="true"]');
+        if (explicit instanceof HTMLBodyElement && isVisible(explicit)) return explicit;
+        if (doc.body instanceof HTMLBodyElement && doc.body.getAttribute('contenteditable') === 'true' && isVisible(doc.body)) {
+          return doc.body;
+        }
+      } catch {
+        // Ignore cross-origin iframes.
+      }
+      return null;
+    };
+
+    const setTitle = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean => {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, value);
+        else el.value = value;
+        const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+        if (tracker) tracker.setValue('');
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return (el.value ?? '').replace(/\s+/g, ' ').trim() === value.replace(/\s+/g, ' ').trim();
+    };
+
+    const fillLegacyBody = (el: HTMLBodyElement): boolean => {
+        const ownerDoc = el.ownerDocument;
+        const ownerWin = ownerDoc.defaultView ?? window;
+        ownerWin.focus();
+        el.focus();
+        const selection = ownerWin.getSelection();
+        if (selection) {
+          const range = ownerDoc.createRange();
+          range.selectNodeContents(el);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        el.innerHTML = buildFallbackHtml() || '<p><br></p>';
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', data: markdownText }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: markdownText }));
+        return (el.textContent ?? '').replace(/\s+/g, ' ').trim().length > 0;
+    };
+
+    const fillMarkdownBody = (el: HTMLElement): boolean => {
+        const ownerDoc = el.ownerDocument;
+        const ownerWin = ownerDoc.defaultView ?? window;
+        ownerWin.focus();
+        el.focus();
+        const selection = ownerWin.getSelection();
+        if (selection) {
+          const range = ownerDoc.createRange();
+          range.selectNodeContents(el);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        el.textContent = markdownText;
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: markdownText }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: markdownText }));
+        return (el.textContent ?? '').replace(/\s+/g, ' ').trim() === markdownText.replace(/\s+/g, ' ').trim();
+    };
+
+    const poll = () => {
+      const markdownTitle = document.querySelector('input.article-bar__title') as HTMLInputElement | null;
+      const markdownBody = Array.from(document.querySelectorAll('pre.editor__inner[contenteditable="true"], pre.markdown-highlighting[contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+      if ((!title || (markdownTitle && isVisible(markdownTitle))) && markdownBody) {
+        const titleOk = !title || (markdownTitle ? setTitle(markdownTitle, title) : false);
+        const bodyOk = fillMarkdownBody(markdownBody);
+        resolve(titleOk && bodyOk);
+        return;
+      }
+
+      const legacyTitle = document.querySelector('textarea#txtTitle, textarea.el_mcm-textarea__inner') as HTMLTextAreaElement | null;
+      const activeFrame = document.activeElement instanceof HTMLIFrameElement ? document.activeElement : null;
+      const legacyBody = (activeFrame ? resolveBodyFromFrame(activeFrame) : null)
+        ?? Array.from(document.querySelectorAll('iframe'))
+          .filter((frame): frame is HTMLIFrameElement => frame instanceof HTMLIFrameElement)
+          .map((frame) => resolveBodyFromFrame(frame))
+          .find((body): body is HTMLBodyElement => !!body)
+        ?? null;
+
+      if ((!title || (legacyTitle && isVisible(legacyTitle))) && legacyBody && isVisible(legacyBody)) {
+        const titleOk = !title || (legacyTitle ? setTitle(legacyTitle, title) : false);
+        const bodyOk = fillLegacyBody(legacyBody);
+        resolve(titleOk && bodyOk);
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillModernArticle(
+  titleSelector: string,
+  bodySelector: string,
+  title: string | undefined,
+  markdownText: string,
+  htmlText: string,
+  waitMs: number,
+  preferRichBody = false,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const normalizedBody = markdownText.replace(/\s+/g, ' ').trim();
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLBodyElement) {
+        const ownerWin = el.ownerDocument.defaultView;
+        const frameEl = ownerWin?.frameElement;
+        if (frameEl instanceof HTMLElement) {
+          const style = (ownerWin?.parent ?? window).getComputedStyle(frameEl);
+          const rect = frameEl.getBoundingClientRect();
+          return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+        }
+      }
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+    };
+
+    const titleLikePattern = /标题|title|headline|文章标题|请输入标题|add title/i;
+    const authorLikePattern = /作者|author/i;
+    const bodyLikePattern = /正文|内容|story|body|从这里开始写正文|请输入正文|tell your story/i;
+
+    const metaText = (el: HTMLElement): string => [
+      el.innerText ?? '',
+      el.getAttribute('placeholder') ?? '',
+      el.getAttribute('data-placeholder') ?? '',
+      el.getAttribute('aria-label') ?? '',
+      el.getAttribute('title') ?? '',
+    ].join(' ').toLowerCase();
+
+    const isWritable = (el: HTMLElement): boolean => {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly;
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        const writableCandidate = el as HTMLElement & { disabled?: boolean; readOnly?: boolean };
+        return !writableCandidate.disabled && !writableCandidate.readOnly;
+      }
+      return el.getAttribute('contenteditable') === 'true' ||
+        el.getAttribute('role') === 'textbox' ||
+        el.getAttribute('role') === 'document' ||
+        el.getAttribute('data-slate-editor') === 'true' ||
+        /\bprosemirror\b/i.test(el.className);
+    };
+
+    const resolveNearestWritable = (el: HTMLElement | null): HTMLElement | null => {
+      if (!(el instanceof HTMLElement)) return null;
+      if (isWritable(el)) return el;
+      const ancestor = el.closest('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"], [role="document"], [data-slate-editor="true"], .ProseMirror') as HTMLElement | null;
+      if (ancestor) return ancestor;
+      const descendant = el.querySelector('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"], [role="document"], [data-slate-editor="true"], .ProseMirror');
+      if (descendant instanceof HTMLElement) return descendant;
+      const shadowRoot = el.shadowRoot ?? null;
+      if (shadowRoot) {
+        const shadowWritable = shadowRoot.querySelector('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"], [role="document"], [data-slate-editor="true"], .ProseMirror');
+        if (shadowWritable instanceof HTMLElement) return shadowWritable;
+      }
+      return null;
+    };
+
+    const readValue = (el: HTMLElement): string => {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value ?? '';
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        return String((el as HTMLInputElement & { value: string }).value ?? '');
+      }
+      return el.textContent ?? '';
+    };
+
+    const click = (el: HTMLElement) => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      el.focus();
+      const rect = el.getBoundingClientRect();
+      let x = rect.left + Math.min(Math.max(rect.width * 0.2, 12), rect.width / 2);
+      let y = rect.top + Math.min(Math.max(rect.height * 0.5, 12), rect.height / 2);
+
+      const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let textNode: Node | null = walker.nextNode();
+      while (textNode) {
+        const content = textNode.textContent?.trim() ?? '';
+        if (content.length > 0) {
+          const range = el.ownerDocument.createRange();
+          range.selectNodeContents(textNode);
+          const textRect = range.getBoundingClientRect();
+          if (textRect.width > 0 || textRect.height > 0) {
+            x = textRect.left + Math.min(Math.max(textRect.width * 0.15, 8), Math.max(textRect.width - 8, 8));
+            y = textRect.top + Math.min(Math.max(textRect.height * 0.5, 8), Math.max(textRect.height - 4, 8));
+            break;
+          }
+        }
+        textNode = walker.nextNode();
+      }
+      const shared = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+      const topEl = el.ownerDocument.elementFromPoint(x, y) as HTMLElement | null;
+      const target = topEl && el.contains(topEl) ? topEl : el;
+      target.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      target.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      el.click();
+    };
+
+    const resolveActiveWritable = (doc: Document = document): HTMLElement | null => {
+      const active = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
+      const normalized = resolveNearestWritable(active);
+      return normalized && isVisible(normalized) && isWritable(normalized) ? normalized : null;
+    };
+
+    const findFallbackWritables = (doc: Document): HTMLElement[] =>
+      Array.from(
+        doc.querySelectorAll('input, textarea, body[contenteditable="true"], [contenteditable="true"], [role="textbox"], [role="document"], [data-slate-editor="true"], .ProseMirror'),
+      ).filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement)
+        .map((candidate) => resolveNearestWritable(candidate) ?? candidate)
+        .filter((candidate): candidate is HTMLElement => !!candidate && isVisible(candidate) && isWritable(candidate));
+
+    const resolveActivatedWritable = (
+      doc: Document,
+      seed: HTMLElement,
+      mode: 'title' | 'body',
+      timeoutMs: number,
+    ): Promise<HTMLElement | null> => new Promise((innerResolve) => {
+      const startedAt = Date.now();
+
+      const tick = () => {
+        const active = resolveActiveWritable(doc);
+        if (active) {
+          const activeMeta = metaText(active);
+          const invalidForBody = mode === 'body' && (titleLikePattern.test(activeMeta) || authorLikePattern.test(activeMeta));
+          const validForTitle = mode === 'title'
+            ? titleLikePattern.test(activeMeta) || active.tagName === 'H1' || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
+            : true;
+          if (!invalidForBody && validForTitle) {
+            innerResolve(active);
+            return;
+          }
+        }
+
+        const seeded = resolveNearestWritable(seed);
+        if (seeded && isVisible(seeded) && isWritable(seeded)) {
+          const seededMeta = metaText(seeded);
+          const invalidSeeded = mode === 'body' && (titleLikePattern.test(seededMeta) || authorLikePattern.test(seededMeta));
+          if (!invalidSeeded && (mode === 'body' || titleLikePattern.test(seededMeta) || seeded.tagName === 'H1' || seeded.tagName === 'INPUT' || seeded.tagName === 'TEXTAREA')) {
+            innerResolve(seeded);
+            return;
+          }
+        }
+
+        const seedRect = seed.getBoundingClientRect();
+        const seedCenterX = seedRect.left + seedRect.width / 2;
+        const seedCenterY = seedRect.top + seedRect.height / 2;
+        const nearbyFallback = findFallbackWritables(doc)
+          .filter((candidate) => {
+            const meta = metaText(candidate);
+            if (mode === 'body') {
+              return !titleLikePattern.test(meta) && !authorLikePattern.test(meta);
+            }
+            return titleLikePattern.test(meta) || candidate.tagName === 'H1' || candidate.tagName === 'INPUT' || candidate.tagName === 'TEXTAREA';
+          })
+          .sort((left, right) => {
+            const leftRect = left.getBoundingClientRect();
+            const rightRect = right.getBoundingClientRect();
+            const leftDistance = Math.hypot(leftRect.left + leftRect.width / 2 - seedCenterX, leftRect.top + leftRect.height / 2 - seedCenterY);
+            const rightDistance = Math.hypot(rightRect.left + rightRect.width / 2 - seedCenterX, rightRect.top + rightRect.height / 2 - seedCenterY);
+            let leftScore = leftDistance;
+            let rightScore = rightDistance;
+            if (mode === 'body' && bodyLikePattern.test(metaText(left))) leftScore -= 600;
+            if (mode === 'body' && bodyLikePattern.test(metaText(right))) rightScore -= 600;
+            if (mode === 'title' && titleLikePattern.test(metaText(left))) leftScore -= 600;
+            if (mode === 'title' && titleLikePattern.test(metaText(right))) rightScore -= 600;
+            return leftScore - rightScore;
+          })[0] ?? null;
+        if (nearbyFallback) {
+          innerResolve(nearbyFallback);
+          return;
+        }
+
+        if (Date.now() - startedAt > timeoutMs) {
+          innerResolve(
+            (seeded && isVisible(seeded) && isWritable(seeded) ? seeded : null) ??
+            nearbyFallback ??
+            null
+          );
+          return;
+        }
+        setTimeout(tick, 60);
+      };
+
+      tick();
+    });
+
+    const fillWritable = (
+      el: HTMLElement,
+      value: string,
+      preferMarkdown: boolean,
+      preferRichText = false,
+    ): boolean => {
+      const ownerDoc = el.ownerDocument;
+      const ownerWin = ownerDoc.defaultView ?? window;
+      const currentValue = readValue(el).replace(/\s+/g, ' ').trim();
+      const normalizedTarget = value.replace(/\s+/g, ' ').trim();
+      if (currentValue === normalizedTarget) return true;
+
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, value);
+        else el.value = value;
+        const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+        if (tracker) tracker.setValue('');
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: preferMarkdown ? 'insertFromPaste' : 'insertText', data: value }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: preferMarkdown ? 'insertFromPaste' : 'insertText', data: value }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+
+      if ('value' in el && typeof (el as HTMLInputElement & { value?: unknown }).value === 'string') {
+        try {
+          (el as HTMLInputElement & { value: string }).value = value;
+        } catch {
+          // Fall through to text insertion below.
+        }
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: preferMarkdown ? 'insertFromPaste' : 'insertText', data: value }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: preferMarkdown ? 'insertFromPaste' : 'insertText', data: value }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+
+      el.focus();
+      const selection = ownerWin.getSelection();
+      if (selection) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      ownerDoc.execCommand('delete', false);
+      el.textContent = '';
+
+      if (selection) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+
+      if (preferRichText && htmlText) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/html', htmlText);
+          dt.setData('text/plain', markdownText);
+          el.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }));
+        } catch {
+          // Fall through.
+        }
+        if ((readValue(el).replace(/\s+/g, ' ').trim()) === normalizedBody) return true;
+        if (ownerDoc.execCommand('insertHTML', false, htmlText)) return true;
+      }
+
+      if (preferMarkdown) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', markdownText);
+          dt.setData('text/markdown', markdownText);
+          dt.setData('text/x-markdown', markdownText);
+          if (htmlText) dt.setData('text/html', htmlText);
+          el.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true,
+            cancelable: true,
+            clipboardData: dt,
+          }));
+        } catch {
+          // Fall through.
+        }
+        if ((readValue(el).replace(/\s+/g, ' ').trim()) === normalizedBody) return true;
+        if (htmlText && ownerDoc.execCommand('insertHTML', false, htmlText)) return true;
+      }
+
+      if (ownerDoc.execCommand('insertText', false, value)) return true;
+      el.textContent = value;
+      el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: preferMarkdown ? 'insertFromPaste' : 'insertText', data: value }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: preferMarkdown ? 'insertFromPaste' : 'insertText', data: value }));
+      return true;
+    };
+
+    const findTargetsInDocument = (doc: Document) => {
+      const explicitTitle = Array.from(doc.querySelectorAll(titleSelector))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate));
+      const explicitBody = Array.from(doc.querySelectorAll(bodySelector))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate));
+
+      const findBestTitle = (): HTMLElement | null => {
+        const candidates = (explicitTitle.length > 0 ? explicitTitle : Array.from(doc.querySelectorAll('h1, input, textarea, [contenteditable="true"], [role="textbox"]')).filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement))
+          .map((candidate) => resolveNearestWritable(candidate) ?? candidate)
+          .filter((candidate): candidate is HTMLElement => !!candidate && isVisible(candidate))
+          .filter((candidate) => titleLikePattern.test(metaText(candidate)) || candidate.tagName === 'H1')
+          .sort((left, right) => {
+            const l = left.getBoundingClientRect();
+            const r = right.getBoundingClientRect();
+            let leftScore = l.top + l.left * 0.05;
+            let rightScore = r.top + r.left * 0.05;
+            if (titleLikePattern.test(metaText(left))) leftScore -= 3000;
+            if (titleLikePattern.test(metaText(right))) rightScore -= 3000;
+            return leftScore - rightScore;
+          });
+        return candidates[0] ?? null;
+      };
+
+      const findBestBody = (titleTarget: HTMLElement | null): HTMLElement | null => {
+        const rawCandidates = explicitBody.length > 0
+          ? explicitBody
+          : findFallbackWritables(doc);
+        const titleTop = titleTarget?.getBoundingClientRect().top ?? 0;
+        const bodyCandidates = rawCandidates
+          .filter((candidate) => candidate !== titleTarget)
+          .map((candidate) => resolveNearestWritable(candidate) ?? candidate)
+          .filter((candidate): candidate is HTMLElement => !!candidate && isVisible(candidate))
+          .filter((candidate) => !titleLikePattern.test(metaText(candidate)) && !authorLikePattern.test(metaText(candidate)))
+          .filter((candidate) => candidate.getBoundingClientRect().top >= titleTop - 12)
+          .sort((left, right) => {
+            const l = left.getBoundingClientRect();
+            const r = right.getBoundingClientRect();
+            let leftScore = l.top + l.left * 0.03 - Math.min(l.width, 1400) - Math.min(l.height * 3, 1800);
+            let rightScore = r.top + r.left * 0.03 - Math.min(r.width, 1400) - Math.min(r.height * 3, 1800);
+            if (bodyLikePattern.test(metaText(left))) leftScore -= 2500;
+            if (bodyLikePattern.test(metaText(right))) rightScore -= 2500;
+            return leftScore - rightScore;
+          });
+        return bodyCandidates[0] ?? null;
+      };
+
+      const titleTarget = title ? findBestTitle() : null;
+      const bodyTarget = findBestBody(titleTarget);
+      return { titleTarget, bodyTarget };
+    };
+
+    const poll = () => {
+      let titleTarget: HTMLElement | null = null;
+      let bodyTarget: HTMLElement | null = null;
+      let bodyDoc: Document | null = document;
+
+      ({ titleTarget, bodyTarget } = findTargetsInDocument(document));
+      if (!bodyTarget) {
+        for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+          try {
+            const doc = frame.contentDocument;
+            if (!doc) continue;
+            const targets = findTargetsInDocument(doc);
+            if (targets.bodyTarget) {
+              titleTarget = titleTarget ?? targets.titleTarget;
+              bodyTarget = targets.bodyTarget;
+              bodyDoc = doc;
+              break;
+            }
+          } catch {
+            // Ignore cross-origin iframes.
+          }
+        }
+      }
+
+      if ((!title || titleTarget) && bodyTarget) {
+        void (async () => {
+          let titleOk = true;
+          if (title && titleTarget) {
+            click(titleTarget);
+            const focusedTitle = await resolveActivatedWritable(titleTarget.ownerDocument, titleTarget, 'title', 1000);
+            titleOk = !!focusedTitle && fillWritable(focusedTitle, title, false, false);
+          }
+
+          click(bodyTarget);
+          const focusedBody = await resolveActivatedWritable(bodyDoc ?? document, bodyTarget, 'body', 1200);
+          const bodyOk = !!focusedBody && fillWritable(focusedBody, markdownText, !preferRichBody, preferRichBody);
+          resolve(titleOk && bodyOk);
+        })();
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillWechatArticle(
+  titleSelector: string,
+  _bodySelector: string,
+  title: string | undefined,
+  markdownText: string,
+  htmlText: string,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+    };
+
+    const setTextField = (el: HTMLInputElement | HTMLTextAreaElement, value: string): boolean => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       if (setter) setter.call(el, value);
       else el.value = value;
       const tracker = (el as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
@@ -4292,20 +6978,31 @@ function mainWorldFillCsdnArticle(
       el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
     };
 
-    const fillBody = (el: HTMLElement): boolean => {
+    const fillProseMirror = (el: HTMLElement): boolean => {
       const ownerDoc = el.ownerDocument;
       const ownerWin = ownerDoc.defaultView ?? window;
       el.focus();
-      const sel = ownerWin.getSelection();
-      if (sel) {
+      const selection = ownerWin.getSelection();
+      if (selection) {
+        const range = ownerDoc.createRange();
+        range.selectNodeContents(el);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      ownerDoc.execCommand('delete', false);
+      el.innerHTML = '<section><span leaf=""><br class="ProseMirror-trailingBreak"></span></section>';
+
+      if (selection) {
         const range = ownerDoc.createRange();
         range.selectNodeContents(el);
         range.collapse(false);
-        sel.removeAllRanges();
-        sel.addRange(range);
+        selection.removeAllRanges();
+        selection.addRange(range);
       }
+
       try {
         const dt = new DataTransfer();
         dt.setData('text/plain', markdownText);
@@ -4320,32 +7017,25 @@ function mainWorldFillCsdnArticle(
       } catch {
         // Fall through.
       }
-      if ((el.textContent ?? '').trim().length > 0) return true;
+
+      if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().length > 0) return true;
       if (htmlText && ownerDoc.execCommand('insertHTML', false, htmlText)) return true;
       if (ownerDoc.execCommand('insertText', false, markdownText)) return true;
       return false;
     };
 
     const poll = () => {
-      const titleTarget = document.querySelector('textarea#txtTitle, textarea.el_mcm-textarea__inner') as HTMLTextAreaElement | null;
-      let bodyTarget: HTMLElement | null = null;
-      for (const frame of Array.from(document.querySelectorAll('iframe'))) {
-        try {
-          const doc = frame.contentDocument;
-          if (!doc) continue;
-          const body = doc.querySelector('body.htmledit_views[contenteditable="true"], body.cke_editable[contenteditable="true"], body[contenteditable="true"]');
-          if (body instanceof HTMLElement) {
-            bodyTarget = body;
-            break;
-          }
-        } catch {
-          // Ignore cross-origin iframes.
-        }
-      }
+      const titleTarget = title
+        ? Array.from(document.querySelectorAll(titleSelector)).find((candidate): candidate is HTMLInputElement | HTMLTextAreaElement =>
+            (candidate instanceof HTMLInputElement || candidate instanceof HTMLTextAreaElement) && isVisible(candidate)
+          ) ?? null
+        : null;
+      const bodyTarget = Array.from(document.querySelectorAll('div.ProseMirror[contenteditable="true"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
 
-      if (titleTarget && isVisible(titleTarget) && bodyTarget && isVisible(bodyTarget)) {
-        const titleOk = !title || (setTitle(titleTarget, title), (titleTarget.value ?? '').includes(title.slice(0, Math.min(8, title.length))));
-        const bodyOk = fillBody(bodyTarget);
+      if ((!title || titleTarget) && bodyTarget) {
+        const titleOk = !title || (titleTarget ? setTextField(titleTarget, title) : false);
+        const bodyOk = fillProseMirror(bodyTarget);
         resolve(titleOk && bodyOk);
         return;
       }
@@ -4355,6 +7045,237 @@ function mainWorldFillCsdnArticle(
         return;
       }
       setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillMediumArticle(
+  _titleSelector: string,
+  _bodySelector: string,
+  title: string | undefined,
+  markdownText: string,
+  _htmlText: string,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+    };
+
+    const updateMediumBlock = (el: HTMLElement, value: string): boolean => {
+      const ownerDoc = el.ownerDocument;
+      const editorRoot = el.closest('.postArticle-content[contenteditable="true"]') as HTMLElement | null;
+      const existingDefault = el.querySelector('.defaultValue');
+      if (existingDefault instanceof HTMLElement) {
+        existingDefault.textContent = value;
+      } else {
+        el.textContent = value;
+      }
+      if (!el.querySelector('br')) {
+        el.appendChild(ownerDoc.createElement('br'));
+      }
+
+      const payload = value.replace(/\r\n?/g, '\n');
+      editorRoot?.dispatchEvent(new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertText',
+        data: payload,
+      }));
+      editorRoot?.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: payload,
+      }));
+      el.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: payload,
+      }));
+      return true;
+    };
+
+    const poll = () => {
+      const titleTarget = title
+        ? Array.from(document.querySelectorAll('h3[data-testid="editorTitleParagraph"], h1[data-testid="editorTitleParagraph"], #title'))
+          .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null
+        : null;
+      const bodyTarget = Array.from(document.querySelectorAll('p[data-testid="editorParagraphText"], p.graf[data-testid="editorParagraphText"]'))
+        .find((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate)) ?? null;
+
+      if ((!title || titleTarget) && bodyTarget) {
+        const titleOk = !title || (titleTarget ? updateMediumBlock(titleTarget, title) : false);
+        const bodyOk = updateMediumBlock(bodyTarget, markdownText);
+        resolve(titleOk && bodyOk);
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
+function mainWorldFillNaverBlogArticle(
+  title: string | undefined,
+  markdownText: string,
+  _htmlText: string,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+
+    const normalize = (value: string): string => value.replace(/\s+/g, ' ').trim();
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+    };
+
+    const click = (el: HTMLElement): void => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      el.focus();
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + Math.max(12, Math.min(rect.width * 0.25, rect.width - 12));
+      const y = rect.top + Math.max(12, Math.min(rect.height * 0.5, rect.height - 8));
+      const shared = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+      el.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      el.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      el.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      el.click();
+    };
+
+    const findSeed = (placeholder: string, fontClass: string): HTMLElement | null => {
+      const candidates = Array.from(document.querySelectorAll('p.se-text-paragraph, span.__se_placeholder'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .filter((candidate) => (candidate.textContent ?? '').includes(placeholder) || candidate.classList.contains(fontClass));
+      if (candidates.length === 0) return null;
+      return (candidates.find((candidate) => (candidate.textContent ?? '').includes(placeholder)) ?? candidates[0]) as HTMLElement;
+    };
+
+    const getInputBufferDoc = (): Document | null => {
+      const frames = Array.from(document.querySelectorAll('iframe[id^="input_buffer"]'));
+      for (const frame of frames) {
+        if (!(frame instanceof HTMLIFrameElement)) continue;
+        try {
+          const doc = frame.contentDocument;
+          if (doc) return doc;
+        } catch {
+          // Ignore inaccessible frames.
+        }
+      }
+      return null;
+    };
+
+    const dispatchTyping = (doc: Document, value: string): boolean => {
+      const target = (doc.activeElement instanceof HTMLElement ? doc.activeElement : null) ?? doc.body;
+      if (!target) return false;
+
+      try {
+        target.focus();
+      } catch {
+        // Ignore focus failures.
+      }
+
+      const selection = doc.getSelection();
+      if (selection) {
+        const range = doc.createRange();
+        range.selectNodeContents(target);
+        range.collapse(false);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+
+      const lines = value.replace(/\r\n/g, '\n').split('\n');
+      const insertLine = (line: string, isLast: boolean) => {
+        target.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: 'insertText',
+          data: line,
+        }));
+        const inserted = doc.execCommand('insertText', false, line);
+        target.dispatchEvent(new InputEvent('input', {
+          bubbles: true,
+          inputType: 'insertText',
+          data: line,
+        }));
+        if (!isLast) {
+          target.dispatchEvent(new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertParagraph',
+            data: null,
+          }));
+          doc.execCommand('insertParagraph', false);
+          target.dispatchEvent(new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertParagraph',
+            data: null,
+          }));
+        }
+        return inserted;
+      };
+
+      let ok = false;
+      lines.forEach((line, index) => {
+        ok = insertLine(line, index === lines.length - 1) || ok;
+      });
+
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      return ok;
+    };
+
+    const verifyInserted = (expected: string): boolean => {
+      const normalizedExpected = normalize(expected);
+      if (!normalizedExpected) return true;
+      const docText = normalize(document.body?.innerText ?? document.body?.textContent ?? '');
+      return docText.includes(normalizedExpected.slice(0, Math.min(normalizedExpected.length, 32)));
+    };
+
+    const fillByPlaceholder = (placeholder: string, fontClass: string, value: string): boolean => {
+      const seed = findSeed(placeholder, fontClass);
+      if (!seed) return false;
+      click(seed);
+
+      const bufferDoc = getInputBufferDoc();
+      if (!bufferDoc) return false;
+
+      const inserted = dispatchTyping(bufferDoc, value);
+      return inserted || verifyInserted(value);
+    };
+
+    const poll = () => {
+      const titleOk = !title?.trim() || fillByPlaceholder('제목', 'se-fs32', title.trim());
+      const bodyOk = fillByPlaceholder('글감과 함께 나의 일상을 기록해보세요!', 'se-fs15', markdownText);
+
+      if (titleOk && bodyOk) {
+        resolve(true);
+        return;
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+
+      setTimeout(poll, 180);
     };
 
     poll();
@@ -5308,6 +8229,72 @@ function mainWorldOpenDouyinImagePostTab(waitMs: number): Promise<boolean> {
   });
 }
 
+function mainWorldOpenXiaohongshuTextImagePost(waitMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let clickedAt = 0;
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const click = (el: HTMLElement) => {
+      const target = (el.closest('button, a, [role="button"], [tabindex], div') as HTMLElement | null) ?? el;
+      target.focus();
+      const rect = target.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const shared = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+      target.dispatchEvent(new PointerEvent('pointerdown', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mousedown', { ...shared, button: 0 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { ...shared, pointerId: 1, pointerType: 'mouse' }));
+      target.dispatchEvent(new MouseEvent('mouseup', { ...shared, button: 0 }));
+      target.dispatchEvent(new MouseEvent('click', { ...shared, button: 0 }));
+      target.click();
+    };
+
+    const isReady = (): boolean => {
+      return Array.from(document.querySelectorAll('input[type="file"], textarea, div[contenteditable="true"]')).some((candidate) => {
+        if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+        const text = `${candidate.getAttribute('placeholder') ?? ''} ${candidate.getAttribute('data-placeholder') ?? ''} ${candidate.getAttribute('aria-label') ?? ''}`;
+        return candidate instanceof HTMLInputElement ||
+          /正文|描述|内容/.test(text);
+      });
+    };
+
+    const findAction = (): HTMLElement | null => {
+      return Array.from(document.querySelectorAll('button, div, span, a'))
+        .find((el): el is HTMLElement => el instanceof HTMLElement && isVisible(el) && /文字配图/.test(el.innerText.trim())) ?? null;
+    };
+
+    const poll = () => {
+      if (isReady()) {
+        resolve(true);
+        return;
+      }
+
+      const action = findAction();
+      if (action && Date.now() - clickedAt > 600) {
+        clickedAt = Date.now();
+        click(action);
+      }
+
+      if (Date.now() - start > waitMs) {
+        resolve(false);
+        return;
+      }
+
+      setTimeout(poll, 120);
+    };
+
+    poll();
+  });
+}
+
 function mainWorldOpenKuaishouImagePostTab(waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -5339,8 +8326,7 @@ function mainWorldOpenKuaishouImagePostTab(waitMs: number): Promise<boolean> {
 
     const isReady = (): boolean => {
       const bodyText = document.body.innerText;
-      return /上传图文|拖拽图片到此处或点击上传|上传图片|作品描述|编辑图片|添加图片|清空并重新上传/.test(bodyText) &&
-        !/拖拽视频到此处或点击上传|上传视频/.test(bodyText);
+      return /上传图文|拖拽图片到此处或点击上传|上传图片|作品描述|编辑图片|添加图片|清空并重新上传/.test(bodyText);
     };
 
     const findTab = (): HTMLElement | null => {
@@ -6449,6 +9435,7 @@ function mainWorldPublishBilibiliDynamic(
   });
 }
 
+
 /**
  * After clicking the submit button, wait for a real publish confirmation.
  *
@@ -6554,6 +9541,117 @@ function mainWorldWaitForSuccess(
 
     // Give the submit action 150ms to fire before we start polling
     setTimeout(check, 150);
+  });
+}
+
+function mainWorldActivateComposerByText(
+  textHints: string[],
+  successSelector: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const normalizedHints = textHints.map((hint) => hint.trim().toLowerCase()).filter(Boolean);
+
+    const isVisible = (el: Element): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return false;
+      }
+      if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+
+    const hasActivatedTarget = (): boolean => {
+      return Array.from(document.querySelectorAll(successSelector)).some((candidate) => {
+        if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+        if (candidate instanceof HTMLInputElement || candidate instanceof HTMLTextAreaElement) {
+          return !candidate.disabled && !candidate.readOnly;
+        }
+        return true;
+      });
+    };
+
+    const textOf = (el: HTMLElement): string => {
+      return [
+        el.innerText ?? '',
+        el.textContent ?? '',
+        el.getAttribute('aria-label') ?? '',
+        el.getAttribute('placeholder') ?? '',
+        el.getAttribute('data-placeholder') ?? '',
+        el.getAttribute('title') ?? '',
+      ]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    };
+
+    const score = (el: HTMLElement): number => {
+      const rect = el.getBoundingClientRect();
+      const text = textOf(el);
+      let value = rect.top + Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) * 0.1;
+      if (rect.top > window.innerHeight * 0.68) value += 10_000;
+      if (rect.width < 40 || rect.height < 20) value += 2_000;
+      if (normalizedHints.some((hint) => text.includes(hint))) value -= 4_000;
+      if (el.closest('aside, nav')) value += 4_000;
+      return value;
+    };
+
+    const pickCandidate = (): HTMLElement | null => {
+      const matches = Array.from(document.querySelectorAll('button, [role="button"], a, div, span, p, textarea, input'))
+        .filter((candidate): candidate is HTMLElement => candidate instanceof HTMLElement && isVisible(candidate))
+        .filter((candidate) => normalizedHints.some((hint) => textOf(candidate).includes(hint)));
+
+      if (matches.length === 0) return null;
+      return matches.sort((left, right) => score(left) - score(right))[0] ?? null;
+    };
+
+    const click = (target: HTMLElement): void => {
+      const clickable = target.closest('button, a, [role="button"], [tabindex], label') ?? target;
+      clickable.focus();
+      const rect = clickable.getBoundingClientRect();
+      const clientX = rect.left + Math.min(Math.max(rect.width * 0.25, 12), Math.max(rect.width - 12, 12));
+      const clientY = rect.top + Math.min(Math.max(rect.height * 0.5, 12), Math.max(rect.height - 12, 12));
+      const eventInit = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX,
+        clientY,
+        screenX: clientX,
+        screenY: clientY,
+      };
+      clickable.dispatchEvent(new PointerEvent('pointerdown', { ...eventInit, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mousedown', { ...eventInit, button: 0 }));
+      clickable.dispatchEvent(new PointerEvent('pointerup', { ...eventInit, pointerId: 1, pointerType: 'mouse' }));
+      clickable.dispatchEvent(new MouseEvent('mouseup', { ...eventInit, button: 0 }));
+      clickable.dispatchEvent(new MouseEvent('click', { ...eventInit, button: 0 }));
+      clickable.click();
+    };
+
+    const tick = (): void => {
+      if (hasActivatedTarget()) {
+        resolve(true);
+        return;
+      }
+
+      const candidate = pickCandidate();
+      if (candidate) {
+        click(candidate);
+      }
+
+      if (Date.now() - start > timeoutMs) {
+        resolve(false);
+        return;
+      }
+
+      setTimeout(tick, 120);
+    };
+
+    tick();
   });
 }
 
@@ -6677,8 +9775,15 @@ function mainWorldClickWhenEnabled(
     };
 
     const doClick = (btn: HTMLElement) => {
-      // Scroll into view and focus
-      btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const rectBeforeScroll = btn.getBoundingClientRect();
+      const withinViewport =
+        rectBeforeScroll.top >= 0 &&
+        rectBeforeScroll.left >= 0 &&
+        rectBeforeScroll.bottom <= window.innerHeight &&
+        rectBeforeScroll.right <= window.innerWidth;
+      if (!withinViewport) {
+        btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
       btn.focus();
 
       const rect = btn.getBoundingClientRect();

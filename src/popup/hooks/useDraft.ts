@@ -50,8 +50,8 @@ export const useDraftRestore = (
     setCoverImageDataUrl: (v: string | undefined) => void;
     setImageDataUrls: (v: string[]) => void;
     setAudioDataUrl: (v: string | undefined) => void;
-    setSelectedPlatforms: (v: string[]) => void;
-    setSelectedTargets: (v: Record<string, PlatformTargetSelection>) => void;
+    setSelectedPlatforms: (v: string[], contentType: ContentType) => void;
+    setSelectedTargets: (v: Record<string, PlatformTargetSelection>, contentType: ContentType) => void;
   }
 ): void => {
   useEffect(() => {
@@ -63,8 +63,8 @@ export const useDraftRestore = (
       setters.setCoverImageDataUrl(draft.coverImageDataUrl);
       setters.setImageDataUrls([...draft.imageDataUrls]);
       setters.setAudioDataUrl(draft.audioDataUrl);
-      setters.setSelectedPlatforms([...draft.selectedPlatformIds]);
-      setters.setSelectedTargets({ ...(draft.selectedTargets ?? {}) });
+      setters.setSelectedPlatforms([...draft.selectedPlatformIds], draft.contentType);
+      setters.setSelectedTargets({ ...(draft.selectedTargets ?? {}) }, draft.contentType);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

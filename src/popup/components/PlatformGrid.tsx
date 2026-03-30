@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import type { ContentType, PlatformTargetOption, PlatformTargetSelection, UserProfile } from '@/shared/types';
+import type { PlatformTargetOption, PlatformTargetSelection, UserProfile } from '@/shared/types';
 import type { LoginStatus } from '../hooks/usePlatformLoginStatus';
 import { usePlatforms } from '../hooks/usePlatforms';
 
 const TARGET_SLOT_WIDTH = 88;
 
 interface PlatformGridProps {
-  contentType: ContentType;
   selected: string[];
   onChange: (ids: string[]) => void;
   loginStatuses: Map<string, LoginStatus>;
@@ -26,11 +25,11 @@ const LOGO_FILE: Record<string, string> = {
   twitter:          'twitter',
   xiaohongshu:      'xiaohongshu',
   douban:           'douban',
-  xueqiu:           'xueqiu',
   maimai:           'maimai',
   linkedin:         'linkedin',
   okjike:           'okjike',
-  zsxq:             'zsxq',
+  'zsxq-post':      'zsxq',
+  'zsxq-article':   'zsxq',
   toutiao:          'toutiao',
   'toutiao-article':'toutiao',
   'juejin-post':    'juejin',
@@ -41,46 +40,27 @@ const LOGO_FILE: Record<string, string> = {
   bluesky:          'bluesky',
   reddit:           'reddit',
   instagram:        'instagram',
-  channels:         'channels',
   'wechat-post':    'wechat',
   line:             'channels',
   telegram:         'channels',
   whatsapp:         'channels',
-  'zhihu-thought':  'zhihu',
   zhihu:            'zhihu',
-  douyin:           'douyin',
-  kuaishou:         'kuaishou',
   'bilibili-post':  'bilibili',
   bilibili:         'bilibili',
   wechat:           'wechat',
-  baijiahao:        'baijiahao',
-  dedao:            'dedao',
-  substack:         'substack',
+  'baijiahao-post': 'baijiahao',
+  'baijiahao-article': 'baijiahao',
+  'substack-note':  'substack',
+  'substack-article': 'substack',
   medium:           'medium',
   'naver-blog':     'medium',
   'brunch-story':   'medium',
   jianshu:          'jianshu',
   csdn:             'csdn',
   penguin:          'penguin',
-  netease:          'netease',
   sohu:             'sohu',
-  tonghuashun:      'tonghuashun',
-  caifuhao:         'caifuhao',
-  '51cto':          'cto51',
-  infoq:            'infoq',
-  segmentfault:     'segmentfault',
-  oschina:          'oschina',
-  aliyun:           'aliyun',
   sspai:            'sspai',
-  woshipm:          'woshipm',
-  smzdm:            'smzdm',
   wordpress:        'wordpress',
-  meipian:          'meipian',
-  yidianzixun:      'yidianzixun',
-  dayuhao:          'dayuhao',
-  kuaichuanhao:     'kuaichuanhao',
-  dingdianhao:      'dingdianhao',
-  chejia:           'chejia',
 };
 
 /** Resolve a local logo path for a platform (bundled PNG in assets/logos/). */
@@ -187,9 +167,9 @@ const ExternalLinkIcon = () => (
 // ── Main component ──────────────────────────────────────────────────────────
 
 export const PlatformGrid: React.FC<PlatformGridProps> = ({
-  contentType, selected, onChange, loginStatuses, userProfiles, selectedTargets, onTargetChange, targetOptions, loadingTargets,
+  selected, onChange, loginStatuses, userProfiles, selectedTargets, onTargetChange, targetOptions, loadingTargets,
 }) => {
-  const platforms = usePlatforms(contentType);
+  const platforms = usePlatforms();
 
   const toggle = (id: string) =>
     onChange(selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]);
@@ -300,7 +280,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     flexShrink: 0,
                     minWidth: 0,
-                    maxWidth: supportsTargetSelection ? 84 : 72,
+                    maxWidth: supportsTargetSelection ? 108 : 96,
                   }}>
                     {platform.name}
                   </span>

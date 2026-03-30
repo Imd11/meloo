@@ -14,9 +14,11 @@ import { profileFetchers } from '../profileFetchers';
 const SHARED_FETCHER_KEY: Record<string, string> = {
   'juejin-article': 'juejin-post',
   'bilibili-post': 'bilibili',
-  'zhihu-thought': 'zhihu',
   'weibo-article': 'weibo',
   'toutiao-article': 'toutiao',
+  'zsxq-post': 'zsxq-article',
+  'baijiahao-post': 'baijiahao-article',
+  'substack-note': 'substack-article',
   threads: 'instagram',
 };
 

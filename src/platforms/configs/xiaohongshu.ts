@@ -8,12 +8,17 @@ export const xiaohongshuConfig: PlatformConfig = {
   cookieDomain: '.xiaohongshu.com',
   contentTypes: ['post'],
   selectors: {
-    contentArea: 'div[class*="contentEditor"] div[contenteditable="true"]',
-    submitButton: 'button[class*="publishBtn"]',
-    imageUpload: 'input[type="file"][accept*="image"]',
+    contentArea:
+      'div[class*="contentEditor"] div[contenteditable="true"], textarea[placeholder*="正文"], textarea[placeholder*="内容"], textarea[placeholder*="描述"], div[contenteditable="true"][data-placeholder*="正文"], div[contenteditable="true"][placeholder*="正文"], div[contenteditable="true"][aria-label*="正文"], div[contenteditable="true"][data-placeholder*="描述"], div[role="textbox"][contenteditable="true"]',
+    submitButton: 'button[class*="publishBtn"], button[class*="submit"], button[class*="publish"], button[type="button"]',
+    imageUpload: 'input[type="file"][accept*="image"], input[type="file"]',
     loginIndicator: 'div[class*="userInfo"]',
   },
   limits: { textLength: 1000, imageCount: 18 },
-  steps: ['fillContent', 'uploadImages', 'submit'],
-  waitCondition: { selector: 'div[class*="contentEditor"]', timeoutMs: 10000 },
+  steps: ['uploadImages', 'fillContent', 'submit'],
+  waitCondition: {
+    selector:
+      'div[class*="contentEditor"], textarea[placeholder*="正文"], textarea[placeholder*="描述"], div[contenteditable="true"][data-placeholder*="正文"], input[type="file"]',
+    timeoutMs: 10000,
+  },
 };

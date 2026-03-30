@@ -5,7 +5,7 @@ import type { BackgroundToPopupMessage } from '@/shared/messages';
 interface SyncState {
   syncing: boolean;
   statuses: Map<string, PlatformSyncStatus>;
-  startSync: (job: SyncJob) => void;
+  startSync: (jobs: SyncJob | SyncJob[]) => Promise<void>;
 }
 
 export const useSyncState = (): SyncState => {
@@ -20,8 +20,6 @@ export const useSyncState = (): SyncState => {
           next.set(message.platformId, message.status);
           return next;
         });
-      } else if (message.type === 'sync:complete') {
-        setSyncing(false);
       }
     };
 
@@ -29,15 +27,40 @@ export const useSyncState = (): SyncState => {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, []);
 
-  const startSync = useCallback((job: SyncJob) => {
+  const waitForSyncComplete = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        const listener = (message: BackgroundToPopupMessage) => {
+          if (message.type !== 'sync:complete') return;
+          chrome.runtime.onMessage.removeListener(listener);
+          resolve();
+        };
+        chrome.runtime.onMessage.addListener(listener);
+      }),
+    [],
+  );
+
+  const startSync = useCallback(async (jobs: SyncJob | SyncJob[]) => {
+    const queue = Array.isArray(jobs) ? jobs : [jobs];
     setSyncing(true);
+
     const initial = new Map<string, PlatformSyncStatus>();
-    for (const id of job.platformIds) {
-      initial.set(id, { state: 'pending' });
+    for (const job of queue) {
+      for (const id of job.platformIds) {
+        initial.set(id, { state: 'pending' });
+      }
     }
     setStatuses(initial);
-    chrome.runtime.sendMessage({ type: 'sync:start', job });
-  }, []);
+
+    try {
+      for (const job of queue) {
+        chrome.runtime.sendMessage({ type: 'sync:start', job });
+        await waitForSyncComplete();
+      }
+    } finally {
+      setSyncing(false);
+    }
+  }, [waitForSyncComplete]);
 
   return { syncing, statuses, startSync };
 };
