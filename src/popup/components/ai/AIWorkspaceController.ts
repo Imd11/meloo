@@ -843,8 +843,8 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
   const [currentSessionId, setCurrentSessionId] = useState<string>(generateUUID());
   const [currentSessionTitle, setCurrentSessionTitle] = useState<string>('新对话');
   const [historySessions, setHistorySessions] = useState<ChatSession[]>([]);
-  const [isChatOpen, setIsChatOpen] = useState(true);
-  const [isHistoryOpen, setIsHistoryOpen] = useState(true);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [appliedId, setAppliedId] = useState<number | null>(null);
 
@@ -1921,6 +1921,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     setCurrentSessionTitle('新对话');
     setMessages(nextMessages);
     messagesRef.current = nextMessages;
+    setIsHistoryOpen(false);
   }, []);
 
   const switchSession = useCallback((session: ChatSession) => {
@@ -1928,7 +1929,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     setCurrentSessionTitle(session.title);
     setMessages(session.messages);
     messagesRef.current = session.messages;
-    setIsHistoryOpen(true);
+    setIsHistoryOpen(false);
   }, []);
 
   const deleteSession = useCallback(
@@ -1943,7 +1944,10 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
   );
 
   const openChat = useCallback(() => setIsChatOpen(true), []);
-  const closeChat = useCallback(() => setIsChatOpen(false), []);
+  const closeChat = useCallback(() => {
+    setIsChatOpen(false);
+    setIsHistoryOpen(false);
+  }, []);
   const toggleHistory = useCallback(() => setIsHistoryOpen((prev) => !prev), []);
 
   const renderMarkdown = useCallback((content: string) => {

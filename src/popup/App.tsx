@@ -841,7 +841,7 @@ export const App: React.FC = () => {
         flex: 1, minHeight: 0,
         maxWidth: 1500, width: '100%', margin: '0 auto', padding: '0 20px',
         display: 'grid',
-        gridTemplateColumns: aiState.isChatOpen ? '380px minmax(0, 1fr) 380px 420px' : '380px minmax(0, 1fr) 380px 72px',
+        gridTemplateColumns: '380px minmax(0, 1fr) 380px',
         gap: 16,
         alignItems: 'stretch',
       }}>
@@ -1073,15 +1073,14 @@ export const App: React.FC = () => {
           )}
         </div>
 
-        <div style={{ minWidth: 0, minHeight: 0, paddingTop: 20, paddingBottom: 24 }}>
-          <AIWorkspaceShell
-            state={aiState}
-            actions={aiActions}
-            renderMarkdown={renderMarkdown}
-            appContext={appContext}
-          />
-        </div>
       </main>
+
+      <AIWorkspaceShell
+        state={aiState}
+        actions={aiActions}
+        renderMarkdown={renderMarkdown}
+        appContext={appContext}
+      />
 
       {/* Distribution Gallery Modal */}
       <DistributionGallery
