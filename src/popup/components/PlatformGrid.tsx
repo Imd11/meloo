@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { PlatformTargetOption, PlatformTargetSelection, UserProfile } from '@/shared/types';
 import type { LoginStatus } from '../hooks/usePlatformLoginStatus';
 import { usePlatforms } from '../hooks/usePlatforms';
+import { useI18n } from '../i18n';
 
 const TARGET_SLOT_WIDTH = 88;
 
@@ -171,6 +172,7 @@ const ExternalLinkIcon = () => (
 export const PlatformGrid: React.FC<PlatformGridProps> = ({
   selected, onChange, loginStatuses, userProfiles, selectedTargets, onTargetChange, targetOptions, loadingTargets,
 }) => {
+  const { t } = useI18n();
   const platforms = usePlatforms();
 
   const toggle = (id: string) =>
@@ -192,8 +194,8 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
       {/* Header row */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 13, color: 'var(--c-fg-muted)' }}>
-            已选{' '}
+            <span style={{ fontSize: 13, color: 'var(--c-fg-muted)' }}>
+            {t('platform.selected')}{' '}
             <span style={{ color: 'var(--c-fg)', fontWeight: 600 }}>{selected.length}</span>
             {' / '}{platforms.length}
           </span>
@@ -202,7 +204,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
               fontSize: 11, padding: '2px 7px', borderRadius: 20,
               background: 'var(--c-accent-muted)', color: 'var(--c-accent-fg)',
             }}>
-              {connectedIds.length} 已连接
+              {t('platform.connectedCount', { count: connectedIds.length })}
             </span>
           )}
         </div>
@@ -211,13 +213,13 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
             onClick={() => onChange(connectedIds)}
             style={{ fontSize: 12, color: 'var(--c-accent-fg)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
-            选已连接
+            {t('action.selectConnected')}
           </button>
           <button
             onClick={() => onChange(allSelected ? [] : platforms.map((p) => p.id))}
             style={{ fontSize: 12, color: 'var(--c-link)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
-            {allSelected ? '取消全选' : '全选'}
+            {allSelected ? t('action.deselectAll') : t('action.selectAll')}
           </button>
         </div>
       </div>
@@ -238,12 +240,12 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
           const targetPlaceholder = !isSelected
             ? (platform.targetSelection?.placeholder ?? '选择目标')
             : loadingTargetOptions
-              ? '加载中'
+              ? t('platform.loading')
               : !isConnected
-                ? '未连接'
+                ? t('platform.notConnected')
                 : options.length === 0
-                  ? '无目标'
-                  : platform.targetSelection?.placeholder ?? '选择目标';
+                  ? t('platform.noTarget')
+                  : platform.targetSelection?.placeholder ?? t('platform.chooseTarget');
 
           return (
             <div
@@ -357,11 +359,11 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
                 ) : isConnected ? (
                   // Connected but no profile yet
                   <span style={{ fontSize: 10, color: 'var(--c-accent-fg)', marginTop: 3, display: 'block' }}>
-                    已连接
+                    {t('platform.connected')}
                   </span>
                 ) : isChecking ? (
                   <span style={{ fontSize: 10, color: 'var(--c-fg-subtle)', marginTop: 3, display: 'block' }}>
-                    检测中...
+                    {t('platform.checking')}
                   </span>
                 ) : (
                   /* Not logged in — show "添加" link */
@@ -380,7 +382,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
                       (e.currentTarget as HTMLButtonElement).style.color = 'var(--c-fg-muted)';
                     }}
                   >
-                    + 添加
+                    {t('platform.add')}
                   </button>
                 )}
               </div>

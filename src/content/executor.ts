@@ -40,6 +40,36 @@ const dispatchNativeClick = (target: HTMLElement): void => {
   target.click();
 };
 
+const waitForPredicate = async (
+  predicate: () => boolean,
+  timeoutMs: number,
+  intervalMs = 100,
+): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const start = Date.now();
+    const poll = () => {
+      if (predicate()) {
+        resolve();
+        return;
+      }
+      if (Date.now() - start > timeoutMs) {
+        reject(new Error('Timed out waiting for DOM state change'));
+        return;
+      }
+      setTimeout(poll, intervalMs);
+    };
+    poll();
+  });
+
+const findVisibleTextMatch = <T extends Element = HTMLElement>(
+  selector: string,
+  matcher: RegExp,
+): T | null =>
+  Array.from(document.querySelectorAll(selector)).find((candidate): candidate is T => {
+    if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+    return matcher.test((candidate.innerText || candidate.textContent || '').replace(/\s+/g, ''));
+  }) ?? null;
+
 const uploadWechatPostPrimaryImage = async (
   dataUrl: string,
 ): Promise<void> => {
@@ -152,6 +182,173 @@ const uploadWechatPostPrimaryImage = async (
   });
 };
 
+const uploadWechatArticleCover = async (dataUrl: string): Promise<void> => {
+  const hasCoverImage = (container: HTMLElement): boolean => {
+    if (container.querySelector('img, canvas, video')) return true;
+    const previewLike = container.querySelector(
+      '[class*="preview"], [class*="thumb"], [class*="cover"], [class*="image-item"], [class*="upload-img"], [style*="background-image"]',
+    );
+    if (previewLike instanceof HTMLElement && isVisible(previewLike)) return true;
+    const text = (container.innerText || container.textContent || '').replace(/\s+/g, '');
+    return !/拖拽或选择封面|选择封面|从正文选择|从图片库选择|微信扫码上传|AI配图/.test(text);
+  };
+
+  const injectByDrop = (target: HTMLElement): void => {
+    const file = dataUrlToFile(dataUrl, 'cover-0.png');
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const createEvent = (type: string): DragEvent => {
+      try {
+        return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt });
+      } catch {
+        const event = document.createEvent('CustomEvent') as unknown as DragEvent;
+        event.initCustomEvent(type, true, true, null);
+        Object.defineProperty(event, 'dataTransfer', { value: dt });
+        return event;
+      }
+    };
+    target.dispatchEvent(createEvent('dragenter'));
+    target.dispatchEvent(createEvent('dragover'));
+    target.dispatchEvent(createEvent('drop'));
+  };
+
+  const coverContainer = await new Promise<HTMLElement>((resolve, reject) => {
+    const start = Date.now();
+    const poll = () => {
+      const direct =
+        (document.querySelector('.image-selector__add') as HTMLElement | null)
+        ?? null;
+      if (direct && isVisible(direct)) {
+        resolve(direct);
+        return;
+      }
+
+      const container = findVisibleTextMatch<HTMLElement>(
+        'div, section, li, article',
+        /拖拽或选择封面|选择封面|封面/,
+      );
+      if (container) {
+        resolve(container);
+        return;
+      }
+      if (Date.now() - start > 5000) {
+        reject(new Error('Timeout waiting for WeChat article cover container'));
+        return;
+      }
+      setTimeout(poll, 100);
+    };
+    poll();
+  });
+
+  dispatchNativeClick(coverContainer);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+
+  const nestedFileInput =
+    (coverContainer.querySelector('input[type="file"]') as HTMLInputElement | null)
+    ?? (coverContainer.closest('div, section, article')?.querySelector('input[type="file"]') as HTMLInputElement | null);
+
+  if (nestedFileInput && !nestedFileInput.disabled) {
+    injectFilesIntoInput(nestedFileInput, [dataUrl], 'cover', 'png');
+  } else {
+    injectByDrop(coverContainer);
+  }
+
+  await waitForPredicate(() => hasCoverImage(coverContainer), 6000);
+};
+
+const uploadToutiaoArticleCover = async (dataUrl: string): Promise<void> => {
+  const singleCoverLabel =
+    findVisibleTextMatch<HTMLElement>('label, span, div', /^单图$/)
+    ?? findVisibleTextMatch<HTMLElement>('label, span, div', /单图/);
+  if (singleCoverLabel) {
+    dispatchNativeClick(singleCoverLabel);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+
+  const coverTrigger = await new Promise<HTMLElement>((resolve, reject) => {
+    const start = Date.now();
+    const poll = () => {
+      const directTrigger = document.querySelector('.article-cover-add');
+      if (directTrigger instanceof HTMLElement && isVisible(directTrigger)) {
+        resolve(directTrigger);
+        return;
+      }
+
+      const section = findVisibleTextMatch<HTMLElement>(
+        'div, section, form, article',
+        /展示封面|优质的封面有利于推荐|格式支持JPEG|格式支持PNG/,
+      );
+      if (section) {
+        const nestedTrigger =
+          (section.querySelector('.article-cover-add') as HTMLElement | null)
+          ?? section;
+        resolve(nestedTrigger);
+        return;
+      }
+      if (Date.now() - start > 5000) {
+        reject(new Error('Timeout waiting for Toutiao cover trigger'));
+        return;
+      }
+      setTimeout(poll, 100);
+    };
+    poll();
+  });
+
+  dispatchNativeClick(coverTrigger);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  const uploadModal = await new Promise<HTMLElement>((resolve, reject) => {
+    const start = Date.now();
+    const poll = () => {
+      const modal = findVisibleTextMatch<HTMLElement>(
+        'div, section, article',
+        /上传图片|免费正版图片|我的素材/,
+      );
+      if (modal) {
+        resolve(modal);
+        return;
+      }
+      if (Date.now() - start > 5000) {
+        reject(new Error('Timeout waiting for Toutiao cover upload modal'));
+        return;
+      }
+      setTimeout(poll, 100);
+    };
+    poll();
+  });
+
+  const localUploadButton = Array.from(uploadModal.querySelectorAll('button, a, div, span, li, label'))
+    .find((candidate): candidate is HTMLElement => {
+      if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) return false;
+      return /^本地上传$/.test((candidate.innerText || candidate.textContent || '').trim());
+    }) ?? null;
+  if (localUploadButton) {
+    dispatchNativeClick(localUploadButton);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+
+  const fileInput =
+    (uploadModal.querySelector('input[type="file"]') as HTMLInputElement | null)
+    ?? (coverTrigger.querySelector('input[type="file"]') as HTMLInputElement | null)
+    ?? (Array.from(document.querySelectorAll('input[type="file"]')).at(-1) as HTMLInputElement | null);
+
+  if (!fileInput || fileInput.disabled) {
+    throw new Error('Toutiao article cover file input not ready');
+  }
+
+  injectFilesIntoInput(fileInput, [dataUrl], 'cover', 'png');
+
+  await waitForPredicate(() => {
+    const coverRoot =
+      (coverTrigger.closest('div, section, form, article') as HTMLElement | null)
+      ?? coverTrigger;
+    if (coverRoot.querySelector('img, canvas, video')) return true;
+    if (!document.contains(coverTrigger)) return true;
+    const text = (coverRoot.innerText || coverRoot.textContent || '').replace(/\s+/g, '');
+    return !/优质的封面有利于推荐|格式支持JPEG|格式支持PNG/.test(text);
+  }, 6000);
+};
+
 export const executePublish = async (
   config: PlatformConfig,
   job: BackgroundToContentMessage['job']
@@ -224,8 +421,22 @@ export const executePublish = async (
       }
       case 'uploadCoverImage': {
         if (job.contentType !== 'article') break;
+        if (!job.coverImageDataUrl) break;
+
+        if (config.id === 'wechat') {
+          await uploadWechatArticleCover(job.coverImageDataUrl);
+          console.log('[Meloo] Uploaded WeChat article cover image');
+          break;
+        }
+
+        if (config.id === 'toutiao-article') {
+          await uploadToutiaoArticleCover(job.coverImageDataUrl);
+          console.log('[Meloo] Uploaded Toutiao article cover image');
+          break;
+        }
+
         const coverSelector = config.selectors.coverImageUpload;
-        if (coverSelector && job.coverImageDataUrl) {
+        if (coverSelector) {
           await injectFiles(coverSelector, [job.coverImageDataUrl], 'cover', 'png');
           console.log('[Meloo] Uploaded cover image');
         }

@@ -5,6 +5,7 @@ import { VisualMarkdownEditor } from './VisualMarkdownEditor';
 import { applyInlineMarkdownFormat } from '../lib/markdownInline';
 import type { FileSyncState } from '../hooks/useFileTree';
 import type { AgentApprovalRequest } from '../lib/agentRuntime';
+import { useI18n } from '../i18n';
 import {
   applyStagedReviewDecisions,
   buildStagedReviewDiff,
@@ -69,6 +70,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   audioDataUrl,
   onAudioChange,
 }) => {
+  const { t } = useI18n();
   const showTitle = contentType === 'post' || contentType === 'article' || contentType === 'podcast';
   const showOptionalPostTitle = contentType === 'post';
   const limit = LIMITS[contentType];
@@ -83,11 +85,11 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const showFileNameLabel = Boolean(activeFileName);
   const statusLabel =
     fileSyncState === 'saving'
-      ? '保存中...'
+      ? t('editor.saving')
       : fileSyncState === 'saved'
-        ? '已保存'
+        ? t('editor.saved')
         : fileSyncState === 'error'
-          ? '保存失败'
+          ? t('editor.saveFailed')
           : '';
 
   useEffect(() => {
@@ -155,15 +157,15 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const getReviewDisplayText = (block: ReviewChangeBlock) => {
     const decision = reviewDecisions[block.id];
     if (decision === 'accepted') {
-      return block.newText || '〔已接受删除〕';
+      return block.newText || '[accepted deletion]';
     }
     if (decision === 'rejected') {
-      return block.oldText || '〔已拒绝插入〕';
+      return block.oldText || '[rejected insertion]';
     }
     if (block.oldText.trim()) {
       return block.oldText;
     }
-    return '〔建议插入一句〕';
+    return '[suggested insertion]';
   };
 
   const getReviewBlockTone = (block: ReviewChangeBlock): React.CSSProperties => {
@@ -211,7 +213,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   ) => (
     <button
       type="button"
-      aria-label={nextDecision === 'accepted' ? '接受此修改' : '拒绝此修改'}
+      aria-label={nextDecision === 'accepted' ? 'Accept this change' : 'Reject this change'}
       onClick={() => setBlockDecision(blockId, nextDecision)}
       style={{
         minWidth: 54,
@@ -233,7 +235,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         padding: '0 12px',
       }}
     >
-      {nextDecision === 'accepted' ? '接受' : '拒绝'}
+      {nextDecision === 'accepted' ? t('editor.accept') : t('editor.reject')}
     </button>
   );
 
@@ -245,8 +247,8 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     const suggestionText = block.newText.trim()
       ? block.newText
       : block.oldText.trim()
-        ? '建议删除这句话。'
-        : '建议在这里插入一句新内容。';
+        ? 'Suggested removal.'
+        : 'Suggested insertion here.';
 
     return (
       <div
@@ -345,9 +347,9 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
           }}
         >
           <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
-            标题建议
+            {t('editor.titleSuggestion')}
           </span>
-          {renderInlineReviewSentence(stagedReviewDiff.titleBlock, '建议标题')}
+          {renderInlineReviewSentence(stagedReviewDiff.titleBlock, t('editor.suggestedTitle'))}
         </div>
       )}
 
@@ -358,7 +360,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
               {block.text}
             </span>
           ) : (
-            renderInlineReviewSentence(block, '建议改为')
+            renderInlineReviewSentence(block, 'Suggested revision')
           ),
         )}
         {!stagedReviewDiff?.changeBlocks.length && displayContent}
@@ -397,7 +399,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
 
     if (event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      const href = window.prompt('输入链接地址', 'https://');
+      const href = window.prompt('Enter link URL', 'https://');
       if (!href) return;
       const next = applyInlineMarkdownFormat(content, selection, 'link', href);
       onContentChange(next.value);
@@ -420,10 +422,10 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
             }}
           >
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
-              当前建议稿属于其他文件
+              {t('editor.otherFileDraft')}
             </div>
             <div style={{ fontSize: 13, lineHeight: 1.7, color: 'var(--c-fg-muted)', maxWidth: 560 }}>
-              这次 AI 修改基于 {reviewSourceLabel || '原始文稿'} 生成。为了避免把内容应用到错误文件，当前编辑区先保留现有正文。
+              {t('editor.otherFileDraftDesc', { label: reviewSourceLabel || 'source draft' })}
             </div>
             {onOpenStagedReviewSource && (
               <button
@@ -441,7 +443,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                   color: 'var(--c-fg)',
                 }}
               >
-                切换到来源文件
+                {t('editor.openSourceFile')}
               </button>
             )}
           </div>
@@ -456,7 +458,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         <VisualMarkdownEditor
           content={content}
           onChange={onContentChange}
-          placeholder="输入正文，或者输入 / 调出块命令"
+          placeholder={t('editor.bodyPlaceholder')}
         />
       );
     }
@@ -467,7 +469,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         value={content}
         onChange={(e) => onContentChange(e.target.value)}
         onKeyDown={handleSourceKeyDown}
-        placeholder={contentType === 'article' ? '输入文章正文...' : '有什么想分享的？'}
+        placeholder={contentType === 'article' ? t('editor.articlePlaceholder') : t('editor.postPlaceholder')}
         rows={contentType === 'article' ? 14 : 8}
         style={{
           position: 'relative',
@@ -535,7 +537,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                     value={displayTitle}
                     onChange={(e) => onTitleChange(e.target.value)}
                     readOnly={reviewReadOnly}
-                    placeholder="可选标题..."
+                    placeholder={t('editor.optionalTitle')}
                     style={{
                       width: '100%',
                       padding: 0,
@@ -571,7 +573,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                     value={displayTitle}
                     onChange={(e) => onTitleChange(e.target.value)}
                     readOnly={reviewReadOnly}
-                    placeholder="输入标题..."
+                    placeholder={t('editor.title')}
                     style={{
                       width: '100%',
                       padding: 0,
@@ -622,7 +624,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
-              AI 审阅中
+              {t('editor.reviewing')}
             </span>
             {reviewSourceLabel && (
               <span
@@ -634,7 +636,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                   background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
                 }}
               >
-                来源 {reviewSourceLabel}
+                {t('editor.source', { label: reviewSourceLabel })}
               </span>
             )}
             {reviewTitleChanged && (
@@ -647,7 +649,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                   background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
                 }}
               >
-                含标题修改
+                {t('editor.titleChanged')}
               </span>
             )}
             {stagedReviewDiff && stagedReviewDiff.changeBlocks.length > 0 && (
@@ -660,7 +662,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                   background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
                 }}
               >
-                待处理 {pendingChanges}
+                {t('editor.pendingChanges', { count: pendingChanges })}
               </span>
             )}
           </div>
@@ -680,7 +682,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                 color: 'var(--c-fg)',
               }}
             >
-              全部拒绝
+              {t('editor.rejectAll')}
             </button>
             <button
               type="button"
@@ -696,7 +698,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                 color: 'var(--c-fg)',
               }}
             >
-              全部接受
+              {t('editor.acceptAll')}
             </button>
             <button
               type="button"
@@ -713,7 +715,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                 color: acceptedChanges > 0 ? '#fff' : 'var(--c-fg-subtle)',
               }}
             >
-              应用已接受更改
+              {t('editor.applyAccepted')}
             </button>
           </div>
         </div>
@@ -745,22 +747,27 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         >
           {contentType === 'article' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>封面</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>{t('editor.cover')}</div>
               <MediaUploader
                 type="image"
                 dataUrls={coverImageDataUrl ? [coverImageDataUrl] : []}
                 onChange={(urls) => onCoverImageChange(urls[0])}
                 maxCount={1}
-                emptyLabel="封面"
+                emptyLabel={t('editor.coverEmpty')}
               />
             </div>
           )}
           {contentType !== 'podcast' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)' }}>
-                {contentType === 'article' ? '正文图片' : '图片'}
+                {contentType === 'article' ? t('editor.images') : t('editor.images')}
               </div>
-              <MediaUploader type="image" dataUrls={imageDataUrls} onChange={onImagesChange} maxCount={9} />
+              <MediaUploader
+                type="image"
+                dataUrls={imageDataUrls}
+                onChange={onImagesChange}
+                maxCount={9}
+              />
             </div>
           )}
           {contentType === 'podcast' && (
@@ -798,7 +805,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
             <button
               type="button"
               onClick={() => setArticleMode(nextArticleMode)}
-              title={`切换到 ${MODE_META[articleMode].nextLabel}`}
+              title={t('editor.switchTo', { label: MODE_META[articleMode].nextLabel })}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',

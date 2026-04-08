@@ -6,6 +6,8 @@ export const STORAGE_KEYS = {
   DRAFT: 'draftContent',
   USER_PROFILES: 'userProfiles',
   PLATFORM_TARGETS: 'platformTargets',
+  DRAFT_CANONICAL: 'draftCanonical',
+  DRAFT_VARIANTS: 'draftVariants',
 } as const;
 
 export const SYNC_HISTORY_MAX = 100;

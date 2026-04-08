@@ -1,5 +1,6 @@
 import { STORAGE_KEYS, SYNC_HISTORY_MAX } from './constants';
 import type { ContentType, DraftContent, SyncRecord, UserProfile, PlatformTargetSelection } from './types';
+import type { CanonicalDraft, PlatformVariant } from './adaptationTypes';
 
 const get = async <T>(key: string, fallback: T): Promise<T> => {
   const result = await chrome.storage.local.get([key]);
@@ -57,3 +58,41 @@ export const loadPlatformTargets = (): Promise<Record<string, PlatformTargetSele
 
 export const savePlatformTargets = (targets: Record<string, PlatformTargetSelection>): Promise<void> =>
   set(STORAGE_KEYS.PLATFORM_TARGETS, targets);
+
+// ============================================================================
+// Platform Variant Cache (Adaptation Layer)
+// ============================================================================
+
+export interface VariantCacheData {
+  readonly draftId: string;
+  readonly sourceVersion: number;
+  readonly variants: Record<string, PlatformVariant>;
+  readonly savedAt: number;
+}
+
+export const saveVariantCache = async (
+  draftId: string,
+  sourceVersion: number,
+  variants: Record<string, PlatformVariant>,
+): Promise<void> => {
+  const data: VariantCacheData = {
+    draftId,
+    sourceVersion,
+    variants,
+    savedAt: Date.now(),
+  };
+  await set(STORAGE_KEYS.DRAFT_VARIANTS, data);
+};
+
+export const loadVariantCache = async (): Promise<VariantCacheData | null> =>
+  get(STORAGE_KEYS.DRAFT_VARIANTS, null);
+
+export const clearVariantCache = async (): Promise<void> =>
+  set(STORAGE_KEYS.DRAFT_VARIANTS, null);
+
+export const saveCanonicalDraft = async (draft: CanonicalDraft): Promise<void> => {
+  await set(STORAGE_KEYS.DRAFT_CANONICAL, draft);
+};
+
+export const loadCanonicalDraft = async (): Promise<CanonicalDraft | null> =>
+  get(STORAGE_KEYS.DRAFT_CANONICAL, null);

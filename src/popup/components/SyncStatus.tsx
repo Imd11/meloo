@@ -1,15 +1,11 @@
 import React from 'react';
 import type { PlatformSyncStatus } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
+import { useI18n } from '../i18n';
 
 interface SyncStatusProps {
   statuses: Map<string, PlatformSyncStatus>;
 }
-
-const STATE_LABELS: Record<PlatformSyncStatus['state'], string> = {
-  pending: '等待中', checking: '检查中', publishing: '发布中',
-  success: '成功', failed: '失败', skipped: '跳过',
-};
 
 const STATE_COLORS: Record<PlatformSyncStatus['state'], string> = {
   pending:    'var(--c-fg-subtle)',
@@ -21,12 +17,21 @@ const STATE_COLORS: Record<PlatformSyncStatus['state'], string> = {
 };
 
 export const SyncStatus: React.FC<SyncStatusProps> = ({ statuses }) => {
+  const { t } = useI18n();
   const entries = Array.from(statuses.entries());
   const total = entries.length;
   const done = entries.filter(([, s]) =>
     s.state === 'success' || s.state === 'failed' || s.state === 'skipped'
   ).length;
   const pct = total > 0 ? (done / total) * 100 : 0;
+  const stateLabels: Record<PlatformSyncStatus['state'], string> = {
+    pending: t('sync.pending'),
+    checking: t('sync.checking'),
+    publishing: t('sync.publishing'),
+    success: t('sync.success'),
+    failed: t('sync.failed'),
+    skipped: t('sync.skipped'),
+  };
 
   return (
     <div style={{
@@ -34,7 +39,7 @@ export const SyncStatus: React.FC<SyncStatusProps> = ({ statuses }) => {
       borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10,
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-fg-muted)' }}>同步进度</span>
+        <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-fg-muted)' }}>{t('sync.progress')}</span>
         <span style={{ fontSize: 12, color: 'var(--c-fg)', fontVariantNumeric: 'tabular-nums' }}>
           {done}/{total}
         </span>
@@ -50,7 +55,6 @@ export const SyncStatus: React.FC<SyncStatusProps> = ({ statuses }) => {
           width: `${pct}%`, transition: 'width .5s ease',
         }} />
       </div>
-
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
         {entries.map(([platformId, status]) => {
           const name = allPlatformConfigs.find((c) => c.id === platformId)?.name ?? platformId;
@@ -69,13 +73,13 @@ export const SyncStatus: React.FC<SyncStatusProps> = ({ statuses }) => {
                   }} />
                 )}
                 <span style={{ color }}>
-                  {STATE_LABELS[status.state]}
+                  {stateLabels[status.state]}
                   {status.state === 'failed' && 'error' in status && (
                     <span style={{ marginLeft: 4, color: 'var(--c-fg-subtle)' }}>({status.error})</span>
                   )}
                   {status.state === 'skipped' && 'reason' in status && (
                     <span style={{ marginLeft: 4, color: 'var(--c-fg-subtle)' }}>
-                      ({status.reason === 'not_logged_in' ? '未登录' : '不支持'})
+                      ({status.reason === 'not_logged_in' ? t('sync.reason.notLoggedIn') : t('sync.reason.unsupported')})
                     </span>
                   )}
                 </span>

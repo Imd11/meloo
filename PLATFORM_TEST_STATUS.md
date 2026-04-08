@@ -90,3 +90,5 @@ Last updated: manual testing log from current debugging session.
 - `Instagram` current symptom: text + image not yet working.
 - `Naver Blog` status: user verified success on current build.
 - `Brunch Story` status: user verified success on current build.
+- `cover upload pending audit`: 微信公众号, 小红书长文, 知乎文章, 掘金文章, Substack Article, Naver Blog, Brunch Story, 知识星球（文章）, 百家号文章, B站专栏.
+- `头条号` cover upload status: user verified success on current build.

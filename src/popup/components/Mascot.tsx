@@ -36,6 +36,57 @@ const TAVILY_API_URL = 'https://api.tavily.com/search';
 const TAVILY_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TAVILY_API_KEY || '';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const fetchExternalResponse = async (url: string, init?: RequestInit): Promise<Response> => {
+  const method = init?.method ?? 'GET';
+  const headers = new Headers(init?.headers);
+  const body =
+    typeof init?.body === 'string'
+      ? init.body
+      : init?.body == null
+        ? undefined
+        : (() => {
+            throw new Error('Only string request bodies are supported for external fetches.');
+          })();
+
+  const response = await chrome.runtime.sendMessage({
+    type: 'external:fetch',
+    url,
+    init: {
+      method,
+      headers: Object.fromEntries(headers.entries()),
+      body,
+    },
+  });
+
+  if (!response) {
+    throw new Error('Background fetch returned no response.');
+  }
+
+  if (response.status === 0) {
+    throw new TypeError(response.error || 'Failed to fetch');
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+};
+
+const buildApiErrorMessage = (error: unknown) => {
+  if (error instanceof Error) {
+    const message = error.message.trim();
+    if (/failed to fetch/i.test(message)) {
+      return '无法连接 AI 服务，请检查当前网络、代理或防火墙设置后重试。';
+    }
+    if (/background fetch returned no response/i.test(message)) {
+      return 'AI 服务后台代理未响应，请刷新扩展后重试。';
+    }
+    return `AI 服务请求失败：${message}`;
+  }
+  return '网络或 API 错误，请稍后再试。';
+};
+
 const readDeepSeekStream = async (
   response: Response,
   onDelta?: (delta: { content?: string; reasoning?: string }) => void,
@@ -577,15 +628,13 @@ const ReasoningBlock: React.FC<{ reasoning: string; isStreaming: boolean; label?
 };
 
 export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
-  // Gaze state
-  const [lookX, setLookX] = useState(0);
-  const [lookY, setLookY] = useState(0);
-  const [isBlinking, setIsBlinking] = useState(false);
-  
+  // Hover state for the floating button
+  const [isHovered, setIsHovered] = useState(false);
+
   // Dragging and Position state
   const [position, setPosition] = useState({ right: 24, bottom: 24 });
   const [isDraggingState, setIsDraggingState] = useState(false);
-  
+
   // Chat state
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isChatClosing, setIsChatClosing] = useState(false);
@@ -763,65 +812,11 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     scrollAnimationFrameRef.current = requestAnimationFrame(tick);
   };
 
-  // Function to calculate and update gaze to look at the screen center
-  const updateGaze = () => {
-    if (!mascotRef.current) return;
-    const rect = mascotRef.current.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    
-    const screenCenterX = window.innerWidth / 2;
-    const screenCenterY = window.innerHeight / 2;
-    
-    const dx = screenCenterX - cx;
-    const dy = screenCenterY - cy;
-    
-    const distance = Math.sqrt(dx * dx + dy * dy);
-    if (distance === 0) return;
-    
-    // Max translation for the SVG face elements
-    const maxShift = 1.5; 
-    setLookX((dx / distance) * maxShift);
-    setLookY((dy / distance) * maxShift);
-  };
-
-  useEffect(() => {
-    // Initial gaze calculation
-    updateGaze();
-    
-    const handleResize = () => {
-      updateGaze();
-      setWindowSize({ width: window.innerWidth, height: window.innerHeight });
-    };
-    window.addEventListener('resize', handleResize);
-
-    // Natural, calm blinking
-    const blinkLoop = () => {
-      setIsBlinking(true);
-      setTimeout(() => setIsBlinking(false), 150);
-      
-      if (Math.random() > 0.85) { // Rare double blink
-        setTimeout(() => {
-          setIsBlinking(true);
-          setTimeout(() => setIsBlinking(false), 150);
-        }, 250);
-      }
-      
-      blinkTimeout.current = window.setTimeout(blinkLoop, 3000 + Math.random() * 6000);
-    };
-    blinkTimeout.current = window.setTimeout(blinkLoop, 1500);
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      clearTimeout(blinkTimeout.current);
-    };
-  }, []);
-
   // Handle user scroll detection
   useEffect(() => {
     const handleScroll = () => {
       if (!messagesContainerRef.current) return;
-      
+
       const { scrollTop, scrollHeight, clientHeight } = messagesContainerRef.current;
       const isAtBottom = scrollHeight - scrollTop - clientHeight < 10;
       isUserScrolling.current = !isAtBottom;
@@ -831,7 +826,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
     if (container) {
       container.addEventListener('scroll', handleScroll);
     }
-    
+
     return () => {
       if (container) {
         container.removeEventListener('scroll', handleScroll);
@@ -877,29 +872,26 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isDragging.current) return;
-      
+
       const dx = e.clientX - lastPos.current.x;
       const dy = e.clientY - lastPos.current.y;
       lastPos.current = { x: e.clientX, y: e.clientY };
-      
+
       setPosition((prev) => ({
         right: prev.right - dx,
         bottom: prev.bottom - dy,
       }));
-      
-      // Real-time gaze update while dragging
-      updateGaze(); 
     };
 
     const handleMouseUp = (e: MouseEvent) => {
       if (isDragging.current) {
         isDragging.current = false;
         setIsDraggingState(false);
-        
+
         const dx = e.clientX - clickStartPos.current.x;
         const dy = e.clientY - clickStartPos.current.y;
         const distanceMoved = Math.sqrt(dx * dx + dy * dy);
-        
+
         if (distanceMoved < 5) {
           if (isChatOpen) {
             handleCloseChat();
@@ -1029,7 +1021,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
 
   const generateTitle = async (firstUserMsg: string, firstAiMsg: string) => {
     try {
-      const response = await fetch(MODEL_API_URL, {
+      const response = await fetchExternalResponse(MODEL_API_URL, {
         method: 'POST',
         headers: MODEL_API_HEADERS,
         body: JSON.stringify({
@@ -1315,7 +1307,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
             return { output: '未配置 Tavily API Key。请在构建环境中设置 VITE_TAVILY_API_KEY。', status: 'error' };
           }
 
-          const response = await fetch(TAVILY_API_URL, {
+          const response = await fetchExternalResponse(TAVILY_API_URL, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -1378,7 +1370,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
             };
           }
 
-          const response = await fetch(MODEL_API_URL, {
+          const response = await fetchExternalResponse(MODEL_API_URL, {
             method: 'POST',
             headers: MODEL_API_HEADERS,
             body: JSON.stringify({
@@ -1512,7 +1504,7 @@ ${sourceContent || '（无）'}`
     executedSteps: Array<{ title: string; output: string; status: string }>
   ): Promise<AgentContinuation | null> => {
   const snapshot = getAppSnapshot();
-    const response = await fetch(MODEL_API_URL, {
+    const response = await fetchExternalResponse(MODEL_API_URL, {
       method: 'POST',
       headers: MODEL_API_HEADERS,
       body: JSON.stringify({
@@ -1653,7 +1645,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 20. 如果用户要求改写、润色、优化正文，即使提到“建议”或“修改建议”，也不要创建建议文件，不要产出建议清单，而是直接生成完整改写结果，用于在当前正文中逐句审阅。
 21. 不要输出任何 JSON 以外的内容。`;
 
-    const response = await fetch(MODEL_API_URL, {
+    const response = await fetchExternalResponse(MODEL_API_URL, {
       method: 'POST',
       headers: MODEL_API_HEADERS,
       body: JSON.stringify({
@@ -1768,7 +1760,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 
       try {
          if (intent !== 'TOOL') {
-           const routerResponse = await fetch(MODEL_API_URL, {
+           const routerResponse = await fetchExternalResponse(MODEL_API_URL, {
              method: 'POST',
              headers: MODEL_API_HEADERS,
              body: JSON.stringify({
@@ -2086,7 +2078,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                     ];
       }
 
-      const response = await fetch(MODEL_API_URL, {
+      const response = await fetchExternalResponse(MODEL_API_URL, {
         method: 'POST',
         headers: MODEL_API_HEADERS,
         body: JSON.stringify(requestPayload)
@@ -2434,7 +2426,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 
 请严格只返回一个包含3个字符串的JSON数组，不要输出任何其他解释。例如：["如何给这篇文章起个好标题？", "帮我润色一下第一段内容", "这篇文章适合发到哪些平台？"]` : '请为用户推荐3个关于内容创作的后续问题，严格只返回一个JSON数组，格式如：["问题1", "问题2", "问题3"]。';
 
-        const suggestionResponse = await fetch(MODEL_API_URL, {
+        const suggestionResponse = await fetchExternalResponse(MODEL_API_URL, {
           method: 'POST',
           headers: MODEL_API_HEADERS,
           body: JSON.stringify({
@@ -2481,7 +2473,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       console.error('Chat API Error:', error);
       setMessages(prev => {
         const updated = [...prev];
-        updated[updated.length - 1] = { role: 'ai', text: '网络或API错误，请稍后再试。' };
+        updated[updated.length - 1] = { role: 'ai', text: buildApiErrorMessage(error) };
         return updated;
       });
     } finally {
@@ -2525,47 +2517,65 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
   // If the mascot is in the top half of the screen, open below.
   const isTopHalf = position.bottom > windowSize.height / 2;
 
+  // Calculate chat box position based on mascot position
+  const chatBoxStyle: React.CSSProperties = {
+    position: 'fixed',
+    bottom: isTopHalf ? 'auto' : `${position.bottom + 80}px`,
+    top: isTopHalf ? `${position.bottom + 80}px` : 'auto',
+    right: isLeftHalf ? 'auto' : `${position.right}px`,
+    left: isLeftHalf ? `${position.right}px` : 'auto',
+    width: '400px',
+    height: '540px',
+    background: 'var(--c-surface)',
+    backgroundColor: 'color-mix(in srgb, var(--c-surface) 85%, transparent)',
+    backdropFilter: 'blur(20px)',
+    border: '1px solid var(--c-border)',
+    borderRadius: '16px',
+    boxShadow: '0 16px 40px rgba(0,0,0,0.12), 0 4px 12px rgba(0,0,0,0.08)',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    cursor: 'default',
+    zIndex: 1001,
+    animation: isChatClosing
+      ? 'chatClose 0.2s linear forwards'
+      : 'chatPop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
+    transformOrigin: 'top left',
+  };
+
   return (
-    <div
-      ref={mascotRef}
-      onMouseDown={handleMouseDown}
-      style={{
-        position: 'fixed',
-        right: `${position.right}px`,
-        bottom: `${position.bottom}px`,
-        width: '60px',
-        height: '70px',
-        zIndex: 1000,
-        pointerEvents: 'auto',
-        cursor: isDraggingState ? 'grabbing' : 'grab',
-        touchAction: 'none', 
-      }}
-    >
-      <style>
+    <>
+      <div
+        ref={mascotRef}
+        onMouseDown={handleMouseDown}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        style={{
+          position: 'fixed',
+          right: `${position.right}px`,
+          bottom: `${position.bottom}px`,
+          zIndex: 1000,
+          pointerEvents: 'auto',
+          cursor: isDraggingState ? 'grabbing' : 'grab',
+          touchAction: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <style>
         {`
-          @keyframes bustBreath {
-            0%, 100% { transform: scaleY(1); }
-            50% { transform: scaleY(0.985); }
-          }
-          @keyframes ringSpin {
-            0% { transform: rotate(-15deg) scale(1); opacity: 0.3; }
-            50% { transform: rotate(-10deg) scale(1.02); opacity: 0.6; }
-            100% { transform: rotate(-15deg) scale(1); opacity: 0.3; }
-          }
           @keyframes chatPop {
             0% { transform: scale(0.9) translateY(10px); opacity: 0; }
             100% { transform: scale(1) translateY(0); opacity: 1; }
           }
           @keyframes chatClose {
-            0% { transform: scale(1) translateY(0); }
-            100% { transform: scale(0.9) translateY(10px); }
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(0.3); opacity: 0; }
           }
           @keyframes typingDot {
             0%, 100% { transform: scale(1); opacity: 0.5; }
             50% { transform: scale(1.2); opacity: 1; }
-          }
-          @keyframes cs-agent-spin {
-            to { transform: rotate(360deg); }
           }
           @keyframes lightSweep {
             0% { background-position: 200% 0; }
@@ -2581,34 +2591,48 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
         `}
       </style>
 
+      {/* Floating circular button - claude-prism style */}
+      <div
+        style={{
+          width: '48px',
+          height: '48px',
+          borderRadius: '50%',
+          background: 'var(--c-surface)',
+          border: '1px solid var(--c-border)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          boxShadow: isHovered && !isDraggingState
+            ? '0 6px 20px rgba(0, 0, 0, 0.12)'
+            : '0 2px 8px rgba(0, 0, 0, 0.08)',
+          transition: 'all 0.2s ease',
+          transform: isHovered && !isDraggingState ? 'scale(1.05)' : 'scale(1)',
+        }}
+      >
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="var(--c-fg)"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{
+            transition: 'transform 0.2s ease',
+            transform: isHovered && !isDraggingState ? 'scale(1.1)' : 'scale(1)',
+          }}
+        >
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+      </div>
+    </div>
+
       {isChatOpen && (
         <div
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{
-            position: 'absolute',
-            bottom: isTopHalf ? 'auto' : '80px',
-            top: isTopHalf ? '80px' : 'auto',
-            right: isLeftHalf ? 'auto' : '0px',
-            left: isLeftHalf ? '0px' : 'auto',
-            width: '400px',
-            height: '540px',
-            background: 'var(--c-surface)',
-            backgroundColor: 'color-mix(in srgb, var(--c-surface) 85%, transparent)',
-            backdropFilter: 'blur(20px)',
-            border: '1px solid var(--c-border)',
-            borderRadius: '16px',
-            boxShadow: '0 16px 40px rgba(0,0,0,0.12), 0 4px 12px rgba(0,0,0,0.08)',
-            display: 'flex',
-            flexDirection: 'column',
-                        overflow: 'hidden',
-                        cursor: 'default',
-                        animation: isChatClosing 
-                          ? 'chatClose 0.25s cubic-bezier(0.4, 0, 0.2, 1) forwards' 
-                          : 'chatPop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-                        transformOrigin: `${isLeftHalf ? 'left' : 'right'} ${isTopHalf ? 'top' : 'bottom'}`,
-                      }}
-                    >
-                      <div style={{
+          style={chatBoxStyle}
+        >
+          <div style={{
                         padding: '16px 20px',
                         borderBottom: '1px solid var(--c-border-subtle)',
                         display: 'flex',
@@ -2814,20 +2838,6 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
           </div>
         </div>
       )}
-
-      <div style={{ width: '100%', height: '100%', animation: isDraggingState ? 'none' : 'bustBreath 6s ease-in-out infinite', transformOrigin: 'bottom center' }}>
-        <svg viewBox="0 0 60 70" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ width: '100%', height: '100%', filter: isDraggingState ? 'drop-shadow(0px 12px 24px rgba(0,0,0,0.15))' : 'drop-shadow(0px 8px 16px rgba(0,0,0,0.06))', transition: 'filter 0.2s ease' }}>
-          <ellipse cx="30" cy="28" rx="26" ry="6" fill="none" stroke="#18181B" strokeWidth="1" strokeDasharray="4 4" style={{ animation: 'ringSpin 8s ease-in-out infinite', transformOrigin: '30px 28px' }} />
-          <path d="M 6 68 C 12 60, 22 58, 24 52 C 16 48, 12 40, 12 30 C 12 16, 20 10, 30 10 C 40 10, 48 16, 48 30 C 48 40, 44 48, 36 52 C 38 58, 48 60, 54 68 Z" fill="var(--c-surface)" stroke="var(--c-fg)" strokeWidth="1.5" strokeLinejoin="round" />
-          <g style={{ transform: `translate(${lookX}px, ${lookY}px)`, transition: 'transform 0.1s linear' }}>
-            <path d="M 20 22 Q 25 19 30 24 L 30 36 L 33 36" stroke="var(--c-fg)" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M 35 22 Q 38 20 41 22" stroke="var(--c-fg)" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-            <ellipse cx="23" cy="27" rx="1.5" ry={isBlinking ? 0.1 : 1.5} fill="var(--c-fg)" style={{ transition: 'ry 0.15s ease' }} />
-            <ellipse cx="37" cy="27" rx="1.5" ry={isBlinking ? 0.1 : 1.5} fill="var(--c-fg)" style={{ transition: 'ry 0.15s ease' }} />
-            <path d="M 27 44 Q 30 46 33 44" stroke="var(--c-fg)" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-          </g>
-        </svg>
-      </div>
-    </div>
+    </>
   );
 };

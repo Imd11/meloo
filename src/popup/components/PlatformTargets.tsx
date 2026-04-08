@@ -2,6 +2,7 @@ import React from 'react';
 import { allPlatformConfigs } from '@/platforms/configs';
 import type { PlatformTargetOption, PlatformTargetSelection, UserProfile } from '@/shared/types';
 import type { LoginStatus } from '../hooks/usePlatformLoginStatus';
+import { useI18n } from '../i18n';
 
 interface PlatformTargetsProps {
   selectedPlatformIds: readonly string[];
@@ -22,6 +23,7 @@ export const PlatformTargets: React.FC<PlatformTargetsProps> = ({
   loginStatuses,
   userProfiles,
 }) => {
+  const { t } = useI18n();
   const targetPlatforms = selectedPlatformIds
     .map((id) => allPlatformConfigs.find((config) => config.id === id))
     .filter((config): config is NonNullable<typeof config> => !!config?.targetSelection);
@@ -39,9 +41,9 @@ export const PlatformTargets: React.FC<PlatformTargetsProps> = ({
       gap: 12,
     }}>
       <div>
-        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-fg)' }}>发布目标</div>
+        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-fg)' }}>{t('targets.title')}</div>
         <div style={{ marginTop: 4, fontSize: 12, color: 'var(--c-fg-muted)' }}>
-          某些平台需要先选定具体的圈子、星球或社区。
+          {t('targets.desc')}
         </div>
       </div>
 
@@ -68,7 +70,7 @@ export const PlatformTargets: React.FC<PlatformTargetsProps> = ({
                   background: 'var(--c-accent-muted)',
                   color: 'var(--c-accent-fg)',
                 }}>
-                  必选
+                  {t('targets.required')}
                 </span>
               )}
             </div>
@@ -93,12 +95,12 @@ export const PlatformTargets: React.FC<PlatformTargetsProps> = ({
             >
               <option value="">
                 {loading
-                  ? '加载目标中...'
+                  ? t('targets.loading')
                   : loginStatus !== 'connected'
-                    ? '请先登录该平台'
+                    ? t('targets.loginFirst')
                     : options.length === 0
-                      ? '未获取到可选目标'
-                      : platform.targetSelection?.placeholder ?? '请选择目标'}
+                      ? t('targets.empty')
+                      : platform.targetSelection?.placeholder ?? t('platform.chooseTarget')}
               </option>
               {options.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -109,7 +111,7 @@ export const PlatformTargets: React.FC<PlatformTargetsProps> = ({
 
             {selected?.label && (
               <div style={{ fontSize: 12, color: 'var(--c-fg-muted)' }}>
-                当前目标：{selected.label}
+                {t('targets.current', { label: selected.label })}
               </div>
             )}
           </div>

@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { SyncJob, PlatformSyncStatus } from '@/shared/types';
+import type { AdaptedSyncJob } from '@/shared/adaptationTypes';
 import type { BackgroundToPopupMessage } from '@/shared/messages';
 
 interface SyncState {
   syncing: boolean;
   statuses: Map<string, PlatformSyncStatus>;
   startSync: (jobs: SyncJob | SyncJob[]) => Promise<void>;
+  startSyncAdapted: (adaptedJob: AdaptedSyncJob) => Promise<void>;
 }
 
 export const useSyncState = (): SyncState => {
@@ -40,6 +42,27 @@ export const useSyncState = (): SyncState => {
     [],
   );
 
+  const waitForSyncCompleteCount = useCallback(
+    (expectedCount: number) =>
+      new Promise<void>((resolve) => {
+        if (expectedCount <= 0) {
+          resolve();
+          return;
+        }
+
+        let remaining = expectedCount;
+        const listener = (message: BackgroundToPopupMessage) => {
+          if (message.type !== 'sync:complete') return;
+          remaining -= 1;
+          if (remaining > 0) return;
+          chrome.runtime.onMessage.removeListener(listener);
+          resolve();
+        };
+        chrome.runtime.onMessage.addListener(listener);
+      }),
+    [],
+  );
+
   const startSync = useCallback(async (jobs: SyncJob | SyncJob[]) => {
     const queue = Array.isArray(jobs) ? jobs : [jobs];
     setSyncing(true);
@@ -62,5 +85,23 @@ export const useSyncState = (): SyncState => {
     }
   }, [waitForSyncComplete]);
 
-  return { syncing, statuses, startSync };
+  const startSyncAdapted = useCallback(async (adaptedJob: AdaptedSyncJob) => {
+    setSyncing(true);
+
+    const initial = new Map<string, PlatformSyncStatus>();
+    for (const payload of adaptedJob.platformPayloads) {
+      initial.set(payload.platformId, { state: 'pending' });
+    }
+    setStatuses(initial);
+
+    try {
+      const completion = waitForSyncCompleteCount(adaptedJob.platformPayloads.length);
+      chrome.runtime.sendMessage({ type: 'sync:start-adapted', adaptedJob });
+      await completion;
+    } finally {
+      setSyncing(false);
+    }
+  }, [waitForSyncCompleteCount]);
+
+  return { syncing, statuses, startSync, startSyncAdapted };
 };

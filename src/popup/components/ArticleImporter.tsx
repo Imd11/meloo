@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { fetchArticle, articleToMarkdown } from '@/utils/extractor';
+import { useI18n } from '../i18n';
 
 interface ArticleImporterProps {
   onImport: (title: string, content: string) => void;
@@ -30,6 +31,7 @@ const CheckIcon = () => (
 );
 
 export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onClear }) => {
+  const { t } = useI18n();
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<Status>('idle');
   const [errorMsg, setErrorMsg] = useState('');
@@ -55,7 +57,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
       }, 2000);
     } catch (err) {
       setStatus('error');
-      setErrorMsg(err instanceof Error ? err.message : '导入失败，请检查链接是否有效');
+      setErrorMsg(err instanceof Error ? err.message : t('import.errorDefault'));
     }
   };
 
@@ -93,7 +95,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
           </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)', lineHeight: 1.05 }}>
-              导入链接
+              {t('import.link')}
               </div>
             </div>
         </div>
@@ -105,7 +107,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
             if (status === 'error') setStatus('idle');
           }}
           onKeyDown={handleKeyDown}
-          placeholder="粘贴网页链接"
+          placeholder={t('import.placeholder')}
           style={{
             minWidth: 0,
             width: '100%',
@@ -155,7 +157,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
         >
           {status === 'loading' && <SpinnerIcon />}
           {status === 'success' && <CheckIcon />}
-          {status === 'loading' ? '提取中...' : status === 'success' ? '导入成功' : '导入链接'}
+          {status === 'loading' ? t('import.loading') : status === 'success' ? t('import.success') : t('import.link')}
         </button>
       </div>
 

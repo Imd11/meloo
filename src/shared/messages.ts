@@ -1,10 +1,21 @@
 import type { PlatformConfig, PlatformSyncStatus, SyncJob } from './types';
+import type { AdaptedSyncJob, PlatformPublishPayload } from './adaptationTypes';
 
 /** Messages from Popup → Background */
 export type PopupToBackgroundMessage =
   | { readonly type: 'sync:start'; readonly job: SyncJob }
+  | { readonly type: 'sync:start-adapted'; readonly adaptedJob: AdaptedSyncJob }
   | { readonly type: 'sync:cancel' }
   | { readonly type: 'sync:status-request' }
+  | {
+      readonly type: 'external:fetch';
+      readonly url: string;
+      readonly init?: {
+        readonly method?: string;
+        readonly headers?: Record<string, string>;
+        readonly body?: string;
+      };
+    }
   /** Fetch an image URL via background to bypass CDN hotlink protection */
   | { readonly type: 'profile:fetch-image'; readonly url: string; readonly referer?: string };
 

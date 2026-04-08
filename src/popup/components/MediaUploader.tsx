@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { useI18n } from '../i18n';
 
 interface MediaUploaderProps {
   type: 'image' | 'audio';
@@ -11,6 +12,7 @@ interface MediaUploaderProps {
 export const MediaUploader: React.FC<MediaUploaderProps> = ({
   type, dataUrls, onChange, maxCount, emptyLabel,
 }) => {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -72,7 +74,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
       {dataUrls.length < maxCount && (
         <button
           onClick={() => inputRef.current?.click()}
-          title={emptyLabel ?? (type === 'image' ? `添加图片 (${dataUrls.length}/${maxCount})` : '添加音频')}
+          title={emptyLabel ?? (type === 'image' ? `${t('editor.images')} (${dataUrls.length}/${maxCount})` : 'Audio')}
           style={{
             width: 44, height: 44, borderRadius: 6, border: '1.5px dashed var(--c-border)',
             background: 'transparent', cursor: 'pointer', display: 'flex',

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
 import { HIDDEN_PLATFORM_IDS } from './hooks/usePlatforms';
-import { Mascot } from './components/Mascot';
+import { AIWorkspaceShell, useAIWorkspaceController } from './components/ai';
 import { ContentEditor } from './components/ContentEditor';
 import { ArticleImporter } from './components/ArticleImporter';
 import { PlatformGrid } from './components/PlatformGrid';
@@ -16,8 +16,12 @@ import { usePlatformTargets } from './hooks/usePlatformTargets';
 import { useTheme, type ThemeMode } from './hooks/useTheme';
 import { useFileTree } from './hooks/useFileTree';
 import { useAutoHideScrollbar } from './hooks/useAutoHideScrollbar';
+import { usePlatformVariants } from './hooks/usePlatformVariants';
+import { VariantStatusBar } from './components/VariantStatusBar';
+import { DistributionGallery } from './components/DistributionGallery';
 import type { FileEntry } from './hooks/useFileTree';
 import type { AgentApprovalRequest } from './lib/agentRuntime';
+import { useI18n, type LanguageCode } from './i18n';
 import { agentDB } from './lib/agentDB';
 import { chatDB } from './lib/chatDB';
 import { appendTaskSnapshots, buildTaskSnapshotEvents } from './lib/taskSnapshots';
@@ -55,15 +59,15 @@ const RefreshIcon = () => (
 
 // ── Theme picker dropdown ──────────────────────────────────────────────────
 
-const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: React.ReactNode }[] = [
-  { mode: 'light',  label: '浅色模式', icon: <SunIcon /> },
-  { mode: 'dark',   label: '深色模式', icon: <MoonIcon /> },
-  { mode: 'system', label: '跟随系统', icon: <MonitorIcon /> },
-];
-
 const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }> = ({ mode, setMode }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const themeOptions: { mode: ThemeMode; label: string; icon: React.ReactNode }[] = [
+    { mode: 'light', label: t('theme.light'), icon: <SunIcon /> },
+    { mode: 'dark', label: t('theme.dark'), icon: <MoonIcon /> },
+    { mode: 'system', label: t('theme.system'), icon: <MonitorIcon /> },
+  ];
 
   // Close on outside click
   useEffect(() => {
@@ -75,13 +79,13 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  const current = THEME_OPTIONS.find((o) => o.mode === mode) ?? THEME_OPTIONS[2];
+  const current = themeOptions.find((o) => o.mode === mode) ?? themeOptions[2];
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button
         onClick={() => setOpen(!open)}
-        title="切换主题"
+        title={t('theme.switch')}
         style={{
           display: 'flex', alignItems: 'center', gap: 6,
           fontSize: 13, color: 'var(--c-fg-muted)',
@@ -113,7 +117,7 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
           boxShadow: '0 8px 24px var(--c-shadow-sm)',
           zIndex: 100,
         }}>
-          {THEME_OPTIONS.map(({ mode: m, label, icon }) => (
+          {themeOptions.map(({ mode: m, label, icon }) => (
             <button
               key={m}
               onClick={() => { setMode(m); setOpen(false); }}
@@ -141,6 +145,107 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
               {icon}
               <span>{label}</span>
               {mode === m && (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ marginLeft: 'auto' }}>
+                  <path d="M2 6l3 3 5-5"/>
+                </svg>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const GlobeIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="10" />
+    <path d="M2 12h20" />
+    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+  </svg>
+);
+
+const LanguagePicker: React.FC<{
+  locale: LanguageCode;
+  setLocale: (locale: LanguageCode) => void;
+}> = ({ locale, setLocale }) => {
+  const { t, languages } = useI18n();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const current = languages.find((language) => language.code === locale) ?? languages[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button
+        onClick={() => setOpen(!open)}
+        title={t('language.switch')}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          fontSize: 13, color: 'var(--c-fg-muted)',
+          background: 'var(--c-elevated)', border: '1px solid var(--c-border)',
+          borderRadius: 8, padding: '6px 11px', cursor: 'pointer',
+          transition: 'color .15s, border-color .15s',
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.color = 'var(--c-fg)';
+          e.currentTarget.style.borderColor = 'var(--c-fg-muted)';
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.color = 'var(--c-fg-muted)';
+          e.currentTarget.style.borderColor = 'var(--c-border)';
+        }}
+      >
+        <GlobeIcon />
+        <span style={{ fontSize: 12 }}>{current.label}</span>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M2 3.5l3 3 3-3"/>
+        </svg>
+      </button>
+
+      {open && (
+        <div style={{
+          position: 'absolute', top: 'calc(100% + 6px)', right: 0,
+          background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+          borderRadius: 10, padding: 4, minWidth: 160,
+          boxShadow: '0 8px 24px var(--c-shadow-sm)',
+          zIndex: 100,
+        }}>
+          {languages.map((language) => (
+            <button
+              key={language.code}
+              onClick={() => { setLocale(language.code); setOpen(false); }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 9,
+                width: '100%', padding: '8px 12px', borderRadius: 7,
+                fontSize: 13, cursor: 'pointer', border: 'none',
+                background: locale === language.code ? 'var(--c-elevated)' : 'transparent',
+                color: locale === language.code ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+                transition: 'background .1s, color .1s',
+              }}
+              onMouseEnter={(e) => {
+                if (language.code !== locale) {
+                  e.currentTarget.style.background = 'var(--c-elevated)';
+                  e.currentTarget.style.color = 'var(--c-fg)';
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (language.code !== locale) {
+                  e.currentTarget.style.background = 'transparent';
+                  e.currentTarget.style.color = 'var(--c-fg-muted)';
+                }
+              }}
+            >
+              <span>{language.label}</span>
+              {locale === language.code && (
                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ marginLeft: 'auto' }}>
                   <path d="M2 6l3 3 5-5"/>
                 </svg>
@@ -181,7 +286,7 @@ const normalizeLegacyPlatformIds = (
           if (splitVariants) return splitVariants[normalizedContentType];
           return knownIds.has(platformId) ? platformId : null;
         })
-        .filter((platformId): platformId is string => Boolean(platformId) && !HIDDEN_PLATFORM_IDS.has(platformId)),
+        .filter((platformId): platformId is string => typeof platformId === 'string' && !HIDDEN_PLATFORM_IDS.has(platformId)),
     ),
   );
 };
@@ -217,6 +322,7 @@ const getPlatformJobContentType = (platformId: string): ContentType => {
 };
 
 export const App: React.FC = () => {
+  const { locale, setLocale, t } = useI18n();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [coverImageDataUrl, setCoverImageDataUrl] = useState<string | undefined>();
@@ -225,6 +331,7 @@ export const App: React.FC = () => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [selectedTargets, setSelectedTargets] = useState<Record<string, PlatformTargetSelection>>({});
   const [autoPublish, setAutoPublish] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [stagedContentReview, setStagedContentReview] = useState<{
     approval: AgentApprovalRequest;
     resolve: (status: 'accepted' | 'rejected') => Promise<void> | void;
@@ -313,8 +420,30 @@ export const App: React.FC = () => {
     },
   });
 
-  const { syncing, statuses, startSync } = useSyncState();
+  const { syncing, statuses, startSync, startSyncAdapted } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
+
+  // Platform variants hook for adaptation layer
+  const {
+    variants,
+    sourceVersion,
+    isGenerating,
+    triggerRegenerate,
+    lockVariant,
+    unlockVariant,
+    skipVariant,
+    unskipVariant,
+    updateVariant,
+  } = usePlatformVariants({
+    contentType: EDITOR_CONTENT_TYPE,
+    title,
+    content,
+    coverImageDataUrl,
+    imageDataUrls,
+    audioDataUrl,
+    selectedPlatformIds: selectedPlatforms,
+    selectedTargets,
+  });
   const userProfiles = useUserProfiles(loginStatuses);
   const targetFetchPlatformIds = useMemo(
     () => Array.from(new Set(selectedPlatforms)),
@@ -351,13 +480,17 @@ export const App: React.FC = () => {
     return config?.targetSelection?.required;
   });
   const missingRequiredTargets = requiredTargetPlatformIds.filter((platformId) => !selectedTargets[platformId]?.id);
+  const allSelectedPlatformsHaveVariants = selectedPlatforms.every((platformId) => variants.has(platformId));
 
   const canSync = !syncing && selectedPlatforms.length > 0 && content.trim().length > 0 && missingRequiredTargets.length === 0;
+  const countSuffix = selectedPlatforms.length > 0
+    ? t('action.countSuffix', { count: selectedPlatforms.length })
+    : '';
   const syncButtonLabel = syncing
-    ? '同步中...'
+    ? t('action.syncing')
     : autoPublish
-      ? `开始同步并自动发布${selectedPlatforms.length > 0 ? `（${selectedPlatforms.length} 个平台）` : ''}`
-      : `开始同步并填充内容${selectedPlatforms.length > 0 ? `（${selectedPlatforms.length} 个平台）` : ''}`;
+      ? t('action.syncPublish', { countSuffix })
+      : t('action.syncFill', { countSuffix });
 
   const syncActiveFileDocument = (nextTitle: string, nextContent: string) => {
     if (activeFile) {
@@ -397,6 +530,13 @@ export const App: React.FC = () => {
   };
 
   const handleSync = async () => {
+    // Gallery 模式：打开 Gallery 让用户确认
+    if (variants.size > 0) {
+      setGalleryOpen(true);
+      return;
+    }
+
+    // 兜底：直接分发（当没有 variants 时）
     const groupedPlatformIds = selectedPlatforms.reduce<Record<string, string[]>>((groups, platformId) => {
       const groupContentType = getPlatformJobContentType(platformId);
       const key = groupContentType;
@@ -421,6 +561,63 @@ export const App: React.FC = () => {
     await startSync(jobs);
     await clearDraft();
   };
+
+  // AI Workspace Controller - defined after all referenced functions
+  const appContext = {
+    contentType: EDITOR_CONTENT_TYPE,
+    title,
+    content,
+    files,
+    activeFile,
+    selectedPlatforms,
+    loginStatuses,
+    onApplyContent: handleEditorContentChange,
+    onApplyTitle: handleEditorTitleChange,
+    onOpenFile: (fileName: string) => {
+      const entry = filesRef.current.find(f => f.name === fileName);
+      if (entry) handleOpenFile(entry);
+    },
+    onCreateFile: (fileName: string) => {
+      void createFile(fileName);
+    },
+    onRenameFile: (fileName: string, newFileName: string) => {
+      const entry = filesRef.current.find(f => f.name === fileName);
+      if (entry) {
+        void renameFile(entry, newFileName);
+      }
+    },
+    onDeleteFile: (fileName: string) => {
+      const entry = filesRef.current.find(f => f.name === fileName);
+      if (entry) {
+        void deleteFile(entry);
+      }
+    },
+    onSetContentType: () => {},
+    onSelectPlatforms: setSelectedPlatforms,
+    onToggleAutoPublish: setAutoPublish,
+    onTriggerSync: () => {
+      void handleSync();
+    },
+    onStageContentReview: (approval: AgentApprovalRequest, resolve: (status: 'accepted' | 'rejected') => Promise<void> | void) => {
+      setStagedContentReview({ approval, resolve });
+    },
+    onClearStagedContentReview: (approvalId: string) => {
+      setStagedContentReview((current) =>
+        current?.approval.id === approvalId ? null : current
+      );
+    },
+    getCurrentState: () => ({
+      contentType: EDITOR_CONTENT_TYPE,
+      title: titleRef.current,
+      content: contentRef.current,
+      files: filesRef.current,
+      activeFile: activeFileRef.current,
+      selectedPlatforms: selectedPlatformsRef.current,
+      autoPublish: autoPublishRef.current,
+    }),
+  };
+
+  const { state: aiState, actions: aiActions, renderMarkdown } = useAIWorkspaceController(appContext);
 
   const patchChatSessionsForApproval = async (
     approval: AgentApprovalRequest,
@@ -628,11 +825,12 @@ export const App: React.FC = () => {
               fontSize: 11, color: 'var(--c-fg-subtle)',
               padding: '2px 8px', border: '1px solid var(--c-border)',
               borderRadius: 20,
-            }}>AI 内容分发助手</span>
+            }}>{t('app.tagline')}</span>
           </div>
 
           {/* Right actions */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <LanguagePicker locale={locale} setLocale={setLocale} />
             <ThemePicker mode={themeMode} setMode={setThemeMode} />
           </div>
         </div>
@@ -642,7 +840,10 @@ export const App: React.FC = () => {
       <main style={{
         flex: 1, minHeight: 0,
         maxWidth: 1500, width: '100%', margin: '0 auto', padding: '0 20px',
-        display: 'grid', gridTemplateColumns: '380px 1fr 380px', gap: 16, alignItems: 'stretch',
+        display: 'grid',
+        gridTemplateColumns: aiState.isChatOpen ? '380px minmax(0, 1fr) 380px 420px' : '380px minmax(0, 1fr) 380px 72px',
+        gap: 16,
+        alignItems: 'stretch',
       }}>
         {/* FILE TREE column */}
         <div style={{
@@ -651,9 +852,9 @@ export const App: React.FC = () => {
           paddingTop: 20, paddingBottom: 24,
         }}>
           <div style={{ flexShrink: 0 }}>
-            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>本地文件</h2>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>{t('section.localFiles')}</h2>
             <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
-              绑定 .md 文件夹，与磁盘双向同步
+              {t('section.localFilesDesc')}
             </p>
           </div>
           <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -690,9 +891,9 @@ export const App: React.FC = () => {
         >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '20px 0 60px' }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>创作内容</h2>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>{t('section.content')}</h2>
             <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
-              编写内容后，选择目标平台一键同步发布
+              {t('section.contentDesc')}
             </p>
           </div>
 
@@ -731,9 +932,9 @@ export const App: React.FC = () => {
             borderRadius: 12, padding: '14px 18px',
           }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--c-fg)' }}>自动发布</div>
+              <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--c-fg)' }}>{t('autoPublish.title')}</div>
               <div style={{ fontSize: 12, color: 'var(--c-fg-muted)', marginTop: 3 }}>
-                同步后自动点击发布按钮，无需手动确认
+                {t('autoPublish.desc')}
               </div>
             </div>
             <button
@@ -741,8 +942,8 @@ export const App: React.FC = () => {
               style={{
                 position: 'relative', width: 44, height: 24,
                 borderRadius: 12, flexShrink: 0, border: 'none', cursor: 'pointer',
-                background: autoPublish ? 'var(--c-accent)' : 'var(--c-elevated)',
-                outline: `1.5px solid ${autoPublish ? 'var(--c-accent-hover)' : 'var(--c-border)'}`,
+                background: autoPublish ? 'var(--c-fg)' : 'var(--c-elevated)',
+                outline: `1.5px solid ${autoPublish ? 'var(--c-fg)' : 'var(--c-border)'}`,
                 transition: 'background .2s, outline-color .2s',
               }}
             >
@@ -766,7 +967,7 @@ export const App: React.FC = () => {
         }}>
           <div style={{ flexShrink: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>目标平台</h2>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>{t('section.targets')}</h2>
               <button
                 onClick={refreshLogin}
                 style={{
@@ -777,11 +978,11 @@ export const App: React.FC = () => {
                 }}
               >
                 <RefreshIcon />
-                刷新状态
+                {t('action.refreshStatus')}
               </button>
             </div>
             <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
-              选择要同步的社交平台
+              {t('section.targetsDesc')}
             </p>
           </div>
 
@@ -815,6 +1016,13 @@ export const App: React.FC = () => {
                 targetOptions={targetOptions}
                 loadingTargets={loadingTargets}
               />
+
+              {selectedPlatforms.length > 0 && (
+                <VariantStatusBar
+                  variants={variants}
+                  isGenerating={isGenerating}
+                />
+              )}
             </div>
           </div>
 
@@ -825,7 +1033,7 @@ export const App: React.FC = () => {
             onClick={() => {
               void handleSync();
             }}
-            disabled={!canSync}
+            disabled={!canSync || !allSelectedPlatformsHaveVariants}
             style={{
               flexShrink: 0, width: '100%', padding: '13px 0', borderRadius: 10,
               fontSize: 14, fontWeight: 600, border: 'none',
@@ -833,9 +1041,9 @@ export const App: React.FC = () => {
               transition: 'opacity .15s, box-shadow .15s',
               ...(canSync
                 ? {
-                    background: 'linear-gradient(135deg, var(--c-accent) 0%, var(--c-accent-hover) 100%)',
-                    color: '#fff',
-                    boxShadow: '0 4px 14px var(--c-success-glow)',
+                    background: 'var(--c-fg)',
+                    color: 'var(--c-surface)',
+                    boxShadow: '0 4px 14px var(--c-shadow-sm)',
                   }
                 : {
                     background: 'var(--c-elevated)',
@@ -848,76 +1056,74 @@ export const App: React.FC = () => {
 
           {canSync && !syncing && (
             <p style={{ flexShrink: 0, textAlign: 'center', fontSize: 12, color: 'var(--c-fg-subtle)', margin: 0 }}>
-              {autoPublish ? '当前为自动发布模式，会自动点击各平台发布按钮。' : '当前为仅填充模式，只会打开平台并填入内容，不会自动发送。'}
+              {autoPublish ? t('hint.autoPublishOn') : t('hint.autoPublishOff')}
             </p>
           )}
 
           {!canSync && !syncing && (
             <p style={{ flexShrink: 0, textAlign: 'center', fontSize: 12, color: 'var(--c-fg-subtle)', margin: 0 }}>
               {content.trim().length === 0
-                ? '请先输入内容'
+                ? t('hint.enterContentFirst')
                 : selectedPlatforms.length === 0
-                  ? '请选择至少一个平台'
+                  ? t('hint.selectPlatformFirst')
                   : missingRequiredTargets.length > 0
-                    ? '请先选择知识星球或 Reddit 的发布目标'
-                    : '当前内容还不能开始同步'}
+                    ? t('hint.selectTargetFirst')
+                    : t('hint.cannotSyncYet')}
             </p>
           )}
         </div>
+
+        <div style={{ minWidth: 0, minHeight: 0, paddingTop: 20, paddingBottom: 24 }}>
+          <AIWorkspaceShell
+            state={aiState}
+            actions={aiActions}
+            renderMarkdown={renderMarkdown}
+            appContext={appContext}
+          />
+        </div>
       </main>
-      <Mascot appContext={{
-        contentType: EDITOR_CONTENT_TYPE,
-        title,
-        content,
-        files,
-        activeFile,
-        selectedPlatforms,
-        loginStatuses,
-        onApplyContent: handleEditorContentChange,
-        onApplyTitle: handleEditorTitleChange,
-        onOpenFile: (fileName) => {
-          const entry = filesRef.current.find(f => f.name === fileName);
-          if (entry) handleOpenFile(entry);
-        },
-        onCreateFile: (fileName) => {
-          void createFile(fileName);
-        },
-        onRenameFile: (fileName, newFileName) => {
-          const entry = filesRef.current.find(f => f.name === fileName);
-          if (entry) {
-            void renameFile(entry, newFileName);
-          }
-        },
-        onDeleteFile: (fileName) => {
-          const entry = filesRef.current.find(f => f.name === fileName);
-          if (entry) {
-            void deleteFile(entry);
-          }
-        },
-        onSetContentType: () => {},
-        onSelectPlatforms: setSelectedPlatforms,
-        onToggleAutoPublish: setAutoPublish,
-        onTriggerSync: () => {
-          void handleSync();
-        },
-        onStageContentReview: (approval, resolve) => {
-          setStagedContentReview({ approval, resolve });
-        },
-        onClearStagedContentReview: (approvalId) => {
-          setStagedContentReview((current) =>
-            current?.approval.id === approvalId ? null : current
-          );
-        },
-        getCurrentState: () => ({
-          contentType: EDITOR_CONTENT_TYPE,
-          title: titleRef.current,
-          content: contentRef.current,
-          files: filesRef.current,
-          activeFile: activeFileRef.current,
-          selectedPlatforms: selectedPlatformsRef.current,
-          autoPublish: autoPublishRef.current,
-        }),
-      }} />
+
+      {/* Distribution Gallery Modal */}
+      <DistributionGallery
+        isOpen={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        variants={variants}
+        selectedPlatformIds={selectedPlatforms}
+        contentType={EDITOR_CONTENT_TYPE}
+        autoPublish={autoPublish}
+        audioDataUrl={audioDataUrl}
+        onConfirm={(payloads) => {
+          // 构建 AdaptedSyncJob 并执行
+          const adaptedJob = {
+            id: crypto.randomUUID(),
+            sourceDraftId: 'current-draft',
+            sourceVersion,
+            platformPayloads: payloads,
+            autoPublish,
+          };
+          void startSyncAdapted(adaptedJob);
+          void clearDraft();
+          setGalleryOpen(false);
+        }}
+        onRegenerateVariant={(platformId) => {
+          triggerRegenerate([platformId]);
+        }}
+        onSkipVariant={(platformId) => {
+          skipVariant(platformId);
+        }}
+        onUnskipVariant={(platformId) => {
+          unskipVariant(platformId);
+        }}
+        onLockVariant={(platformId) => {
+          lockVariant(platformId);
+        }}
+        onUnlockVariant={(platformId) => {
+          unlockVariant(platformId);
+        }}
+        onUpdateVariant={(platformId, updates) => {
+          updateVariant(platformId, updates);
+        }}
+      />
     </div>
   );
 };
