@@ -20,11 +20,13 @@ export const AISessionSidebar: React.FC<AISessionSidebarProps> = ({
 }) => {
   return (
     <div
+      data-ai-scroll-container="history"
       style={{
         width,
         height: '100%',
         background: 'var(--c-surface)',
         overflowY: 'auto',
+        overscrollBehavior: 'contain',
         padding: 12,
         display: 'flex',
         flexDirection: 'column',

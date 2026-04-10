@@ -197,6 +197,7 @@ export const AIConversationView: React.FC<AIConversationViewProps> = ({
       style={{
         position: 'relative',
         flex: 1,
+        minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -205,9 +206,12 @@ export const AIConversationView: React.FC<AIConversationViewProps> = ({
       <div
         ref={setMessagesContainerRef}
         className="minimal-scrollbar"
+        data-ai-scroll-container="messages"
         style={{
           flex: 1,
+          minHeight: 0,
           overflowY: 'auto',
+          overscrollBehavior: 'contain',
           padding: '18px 18px 12px',
           display: 'flex',
           flexDirection: 'column',

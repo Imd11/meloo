@@ -46,31 +46,40 @@ export const AIComposer: React.FC<AIComposerProps> = ({
   }, [inputValue, isStreaming, onSendMessage]);
 
   const forwardWheelToMessages = useCallback(
-    (event: React.WheelEvent<HTMLElement>) => {
+    (event: React.WheelEvent<HTMLDivElement>) => {
       const container = messagesContainerRef?.current;
       if (!container) return;
 
-      const target = event.currentTarget;
-      const canScrollSelf = target.scrollHeight > target.clientHeight + 1;
-      const isScrollingDown = event.deltaY > 0;
-      const isAtTop = target.scrollTop <= 0;
-      const isAtBottom = target.scrollTop + target.clientHeight >= target.scrollHeight - 1;
+      const target = event.target as HTMLElement | null;
+      const textarea = target?.closest('textarea');
+      if (textarea) {
+        const canScrollSelf = textarea.scrollHeight > textarea.clientHeight + 1;
+        const isScrollingDown = event.deltaY > 0;
+        const isAtTop = textarea.scrollTop <= 0;
+        const isAtBottom = textarea.scrollTop + textarea.clientHeight >= textarea.scrollHeight - 1;
 
-      if (!canScrollSelf || (isScrollingDown && isAtBottom) || (!isScrollingDown && isAtTop)) {
-        container.scrollTop += event.deltaY;
+        if (canScrollSelf && !((isScrollingDown && isAtBottom) || (!isScrollingDown && isAtTop))) {
+          return;
+        }
       }
+
+      event.preventDefault();
+      container.scrollTop += event.deltaY;
     },
     [messagesContainerRef],
   );
 
   return (
-    <div style={{ padding: '0 16px 12px', flexShrink: 0 }}>
+    <div
+      data-ai-scroll-container="composer"
+      onWheel={forwardWheelToMessages}
+      style={{ padding: '0 16px 12px', flexShrink: 0, overscrollBehavior: 'contain' }}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
           void handleSend();
         }}
-        onWheel={forwardWheelToMessages}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -101,7 +110,6 @@ export const AIComposer: React.FC<AIComposerProps> = ({
             }
           }}
           placeholder={isStreaming ? '正在回复，可继续输入，暂不可发送...' : '询问艺术或者寻找灵感...'}
-          onWheel={forwardWheelToMessages}
           style={{
             width: '100%',
             minHeight: 30,

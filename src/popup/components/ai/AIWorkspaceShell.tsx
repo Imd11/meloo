@@ -60,16 +60,12 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
   });
   const [isDraggingLauncher, setIsDraggingLauncher] = React.useState(false);
   const [isChatClosing, setIsChatClosing] = React.useState(false);
-  const [isHovered, setIsHovered] = React.useState(false);
-  const [isBlinking, setIsBlinking] = React.useState(false);
-  const [lookX, setLookX] = React.useState(0);
-  const [lookY, setLookY] = React.useState(0);
   const [focusToken, setFocusToken] = React.useState(0);
   const isDraggingRef = React.useRef(false);
   const clickStartPosRef = React.useRef({ x: 0, y: 0 });
   const lastPointerPosRef = React.useRef({ x: 0, y: 0 });
   const messagesContainerRef = React.useRef<HTMLDivElement | null>(null);
-  const blinkTimeoutRef = React.useRef<number | null>(null);
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
 
   const handleOpenChat = React.useCallback(() => {
     setIsChatClosing(false);
@@ -104,17 +100,6 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
   }, []);
 
   React.useEffect(() => {
-    const updateGaze = () => {
-      const dx = window.innerWidth - launcherPosition.right - window.innerWidth / 2;
-      const dy = window.innerHeight - launcherPosition.bottom - window.innerHeight / 2;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      if (distance === 0) return;
-
-      const maxShift = 1.5;
-      setLookX((dx / distance) * maxShift);
-      setLookY((dy / distance) * maxShift);
-    };
-
     const handleMouseMove = (event: MouseEvent) => {
       if (!isDraggingRef.current) return;
 
@@ -126,7 +111,6 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
         right: clamp(prev.right - dx, 24, Math.max(24, window.innerWidth - 72)),
         bottom: clamp(prev.bottom - dy, 24, Math.max(24, window.innerHeight - 72)),
       }));
-      updateGaze();
     };
 
     const handleMouseUp = (event: MouseEvent) => {
@@ -151,36 +135,11 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
 
-    updateGaze();
-
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
   }, [handleCloseChat, handleOpenChat, isChatOpen]);
-
-  React.useEffect(() => {
-    const blinkLoop = () => {
-      setIsBlinking(true);
-      window.setTimeout(() => setIsBlinking(false), 150);
-
-      if (Math.random() > 0.85) {
-        window.setTimeout(() => {
-          setIsBlinking(true);
-          window.setTimeout(() => setIsBlinking(false), 150);
-        }, 250);
-      }
-
-      blinkTimeoutRef.current = window.setTimeout(blinkLoop, 3000 + Math.random() * 6000);
-    };
-
-    blinkTimeoutRef.current = window.setTimeout(blinkLoop, 1500);
-    return () => {
-      if (blinkTimeoutRef.current !== null) {
-        window.clearTimeout(blinkTimeoutRef.current);
-      }
-    };
-  }, []);
 
   const handleLauncherMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
     isDraggingRef.current = true;
@@ -189,6 +148,76 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
     lastPointerPosRef.current = { x: event.clientX, y: event.clientY };
     event.preventDefault();
   };
+
+  const routeWheelToMessages = React.useCallback(
+    (event: WheelEvent | React.WheelEvent<HTMLDivElement>) => {
+      const messagesContainer = messagesContainerRef.current;
+      const panel = panelRef.current;
+      if (!messagesContainer || !panel) return;
+
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+
+      const canScrollInDirection = (element: HTMLElement) => {
+        const maxScrollTop = element.scrollHeight - element.clientHeight;
+        if (maxScrollTop <= 1) return false;
+
+        if (event.deltaY > 0) {
+          return element.scrollTop < maxScrollTop - 1;
+        }
+
+        if (event.deltaY < 0) {
+          return element.scrollTop > 1;
+        }
+
+        return false;
+      };
+
+      const isScrollableY = (element: HTMLElement) => {
+        const style = window.getComputedStyle(element);
+        const overflowY = style.overflowY === 'visible' ? style.overflow : style.overflowY;
+        const allowsScroll = overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
+        return allowsScroll && element.scrollHeight > element.clientHeight + 1;
+      };
+
+      let node: HTMLElement | null = target;
+      let scrollTarget: HTMLElement | null = null;
+
+      while (node && node !== panel) {
+        if (isScrollableY(node) && canScrollInDirection(node)) {
+          scrollTarget = node;
+          break;
+        }
+        node = node.parentElement;
+      }
+
+      const inHistoryLayer = Boolean(target.closest('[data-ai-scroll-container="history"]'));
+      if (!scrollTarget && !inHistoryLayer && canScrollInDirection(messagesContainer)) {
+        scrollTarget = messagesContainer;
+      }
+
+      event.preventDefault();
+
+      if (scrollTarget) {
+        scrollTarget.scrollTop += event.deltaY;
+      }
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+
+    const handleNativeWheel = (event: WheelEvent) => {
+      routeWheelToMessages(event);
+    };
+
+    panel.addEventListener('wheel', handleNativeWheel, { capture: true, passive: false });
+    return () => {
+      panel.removeEventListener('wheel', handleNativeWheel, { capture: true } as EventListenerOptions);
+    };
+  }, [routeWheelToMessages]);
 
   const isLeftHalf = launcherPosition.right > windowSize.width / 2;
   const isTopHalf = launcherPosition.bottom > windowSize.height / 2;
@@ -210,6 +239,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
     display: 'flex',
     flexDirection: 'column',
     overflow: 'hidden',
+    overscrollBehavior: 'contain',
     cursor: 'default',
     animation: isChatClosing
       ? 'chatClose 0.25s cubic-bezier(0.4, 0, 0.2, 1) forwards'
@@ -223,8 +253,8 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
         position: 'fixed',
         right: launcherPosition.right,
         bottom: launcherPosition.bottom,
-        width: 60,
-        height: 70,
+        width: 48,
+        height: 48,
         zIndex: 1000,
       }}
     >
@@ -243,15 +273,6 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
       >
         <style>
           {`
-            @keyframes bustBreath {
-              0%, 100% { transform: translateY(0) scale(1); }
-              50% { transform: translateY(0.6px) scale(0.995); }
-            }
-            @keyframes ringSpin {
-              0% { transform: rotate(-15deg) scale(1); opacity: 0.3; }
-              50% { transform: rotate(-10deg) scale(1.02); opacity: 0.6; }
-              100% { transform: rotate(-15deg) scale(1); opacity: 0.3; }
-            }
             @keyframes chatPop {
               0% { transform: scale(0.9) translateY(10px); opacity: 0; }
               100% { transform: scale(1) translateY(0); opacity: 1; }
@@ -271,6 +292,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
         </style>
         {isPanelVisible && (
           <div
+            ref={panelRef}
             style={panelStyle}
             onMouseDown={(event) => event.stopPropagation()}
           >
@@ -356,7 +378,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
               </button>
             </div>
 
-            <div style={{ position: 'relative', flex: 1, overflow: 'hidden' }}>
+            <div style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
               <AIConversationView
                 messages={messages}
                 isStreaming={isStreaming}
@@ -408,11 +430,6 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
 
         <LauncherButton
           isDragging={isDraggingLauncher}
-          isHovered={isHovered}
-          isBlinking={isBlinking}
-          lookX={lookX}
-          lookY={lookY}
-          onHoverChange={setIsHovered}
         />
       </div>
     </div>
@@ -421,72 +438,47 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
 
 const LauncherButton: React.FC<{
   isDragging: boolean;
-  isHovered: boolean;
-  isBlinking: boolean;
-  lookX: number;
-  lookY: number;
-  onHoverChange: (value: boolean) => void;
-}> = ({ isDragging, isHovered, isBlinking, lookX, lookY, onHoverChange }) => {
+}> = ({ isDragging }) => {
+  const [isHovered, setIsHovered] = React.useState(false);
+
   return (
-    <div
-      onMouseEnter={() => onHoverChange(true)}
-      onMouseLeave={() => onHoverChange(false)}
+    <button
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       style={{
         width: '100%',
         height: '100%',
-        animation: isDragging ? 'none' : 'bustBreath 6s ease-in-out infinite',
-        transformOrigin: 'bottom center',
+        borderRadius: 999,
+        background: 'var(--c-surface)',
+        border: '1px solid var(--c-border)',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        boxShadow: isHovered && !isDragging ? '0 6px 20px rgba(0, 0, 0, 0.12)' : '0 2px 8px rgba(0, 0, 0, 0.08)',
+        transition: 'all 0.2s ease',
+        transform: isHovered && !isDragging ? 'scale(1.05)' : 'scale(1)',
       }}
+      title="打开 AI 工作区"
+      type="button"
     >
       <svg
-        viewBox="0 0 60 70"
+        width="22"
+        height="22"
+        viewBox="0 0 24 24"
         fill="none"
-        xmlns="http://www.w3.org/2000/svg"
+        stroke="var(--c-fg)"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
         style={{
-          width: '100%',
-          height: '100%',
-          filter: isDragging
-            ? 'drop-shadow(0px 12px 24px rgba(0,0,0,0.15))'
-            : isHovered
-              ? 'drop-shadow(0px 12px 22px rgba(0,0,0,0.12))'
-              : 'drop-shadow(0px 8px 16px rgba(0,0,0,0.06))',
-          transition: 'filter 0.2s ease',
+          transition: 'transform 0.2s ease',
+          transform: isHovered ? 'scale(1.1)' : 'scale(1)',
         }}
       >
-        <ellipse
-          cx="30"
-          cy="28"
-          rx="26"
-          ry="6"
-          fill="none"
-          stroke="#18181B"
-          strokeWidth="1"
-          strokeDasharray="4 4"
-          style={{ animation: 'ringSpin 8s ease-in-out infinite', transformOrigin: '30px 28px' }}
-        />
-        <path
-          d="M 6 68 C 12 60, 22 58, 24 52 C 16 48, 12 40, 12 30 C 12 16, 20 10, 30 10 C 40 10, 48 16, 48 30 C 48 40, 44 48, 36 52 C 38 58, 48 60, 54 68 Z"
-          fill="var(--c-surface)"
-          stroke="var(--c-fg)"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-        <g style={{ transform: `translate(${lookX}px, ${lookY}px)`, transition: 'transform 0.1s linear' }}>
-          <path
-            d="M 20 22 Q 25 19 30 24 L 30 36 L 33 36"
-            stroke="var(--c-fg)"
-            strokeWidth="1.5"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path d="M 35 22 Q 38 20 41 22" stroke="var(--c-fg)" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-          <ellipse cx="23" cy="27" rx="1.5" ry={isBlinking ? 0.1 : 1.5} fill="var(--c-fg)" style={{ transition: 'ry 0.15s ease' }} />
-          <ellipse cx="37" cy="27" rx="1.5" ry={isBlinking ? 0.1 : 1.5} fill="var(--c-fg)" style={{ transition: 'ry 0.15s ease' }} />
-          <path d="M 27 44 Q 30 46 33 44" stroke="var(--c-fg)" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-        </g>
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
       </svg>
-    </div>
+    </button>
   );
 };
 
