@@ -378,7 +378,16 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
               </button>
             </div>
 
-            <div style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            <div
+              style={{
+                position: 'relative',
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
               <AIConversationView
                 messages={messages}
                 isStreaming={isStreaming}

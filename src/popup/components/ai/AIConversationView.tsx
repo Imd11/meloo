@@ -197,6 +197,7 @@ export const AIConversationView: React.FC<AIConversationViewProps> = ({
       style={{
         position: 'relative',
         flex: 1,
+        height: '100%',
         minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
