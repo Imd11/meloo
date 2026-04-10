@@ -615,7 +615,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
       {/* Card wrapper — matches the style of other panels */}
       <div style={{
-        background: 'var(--c-surface)',
+        background: 'var(--c-panel)',
         border: '1px solid var(--c-border)',
         borderRadius: 12,
         overflow: 'hidden',

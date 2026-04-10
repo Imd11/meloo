@@ -483,6 +483,7 @@ export const App: React.FC = () => {
   const allSelectedPlatformsHaveVariants = selectedPlatforms.every((platformId) => variants.has(platformId));
 
   const canSync = !syncing && selectedPlatforms.length > 0 && content.trim().length > 0 && missingRequiredTargets.length === 0;
+  const syncButtonDisabled = !canSync || !allSelectedPlatformsHaveVariants;
   const countSuffix = selectedPlatforms.length > 0
     ? t('action.countSuffix', { count: selectedPlatforms.length })
     : '';
@@ -887,7 +888,7 @@ export const App: React.FC = () => {
         <div
           className={editorScroll.scrollbarClassName}
           onScroll={editorScroll.handleScroll}
-          style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}
+          style={{ overflowY: 'auto', scrollbarGutter: 'stable', background: 'var(--c-canvas)' }}
         >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '20px 0 60px' }}>
           <div>
@@ -928,7 +929,7 @@ export const App: React.FC = () => {
           {/* Auto-publish row */}
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+            background: 'var(--c-panel)', border: '1px solid var(--c-border)',
             borderRadius: 12, padding: '14px 18px',
           }}>
             <div>
@@ -989,7 +990,7 @@ export const App: React.FC = () => {
           {/* Platform card — fixed height, internal scroll */}
           <div style={{
             flex: 1, minHeight: 0,
-            background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+            background: 'var(--c-panel)', border: '1px solid var(--c-border)',
             borderRadius: 12, overflow: 'hidden',
             display: 'flex', flexDirection: 'column',
           }}>
@@ -1033,21 +1034,22 @@ export const App: React.FC = () => {
             onClick={() => {
               void handleSync();
             }}
-            disabled={!canSync || !allSelectedPlatformsHaveVariants}
+            disabled={syncButtonDisabled}
             style={{
               flexShrink: 0, width: '100%', padding: '13px 0', borderRadius: 10,
-              fontSize: 14, fontWeight: 600, border: 'none',
-              cursor: canSync ? 'pointer' : 'not-allowed',
-              transition: 'opacity .15s, box-shadow .15s',
-              ...(canSync
+              fontSize: 14, fontWeight: 600,
+              border: syncButtonDisabled ? '1px solid var(--c-border)' : 'none',
+              cursor: syncButtonDisabled ? 'not-allowed' : 'pointer',
+              transition: 'opacity .15s, box-shadow .15s, border-color .15s, background .15s',
+              ...(syncButtonDisabled
                 ? {
+                    background: 'var(--c-panel)',
+                    color: 'var(--c-fg-subtle)',
+                  }
+                : {
                     background: 'var(--c-fg)',
                     color: 'var(--c-surface)',
                     boxShadow: '0 4px 14px var(--c-shadow-sm)',
-                  }
-                : {
-                    background: 'var(--c-elevated)',
-                    color: 'var(--c-fg-subtle)',
                   }),
             }}
           >

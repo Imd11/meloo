@@ -5,49 +5,53 @@
 /* ── CSS Design Tokens ─────────────────────────────────────────── */
 
 :root, [data-theme="dark"] {
-  --c-canvas:        #0d1117;
-  --c-surface:       #161b22;
-  --c-elevated:      #21262d;
-  --c-border:        #30363d;
-  --c-border-subtle: #21262d;
-  --c-fg:            #e6edf3;
-  --c-fg-muted:      #7d8590;
-  --c-fg-subtle:     #484f58;
-  --c-accent:        #238636;
-  --c-accent-hover:  #2ea043;
-  --c-accent-fg:     #3fb950;
-  --c-accent-muted:  #0f2b1a;
-  --c-link:          #58a6ff;
-  --c-danger:        #f85149;
-  --c-warning:       #d29922;
-  --c-success:       #238636;
-  --c-brand:         #3fb950;
-  --c-nav:           #010409;
-  --c-success-glow:  rgba(35,134,54,.35);
-  --c-shadow-sm:     rgba(0,0,0,.4);
+  /* DeepTutor dark palette */
+  --c-canvas:        #1A1918;
+  --c-surface:       #242220;
+  --c-panel:         #242220;
+  --c-elevated:      #2A2725;
+  --c-border:        #3A3634;
+  --c-border-subtle: #2A2725;
+  --c-fg:            #E8E4DE;
+  --c-fg-muted:      #9B9590;
+  --c-fg-subtle:     #5A5652;
+  --c-accent:        #D4734B;
+  --c-accent-hover:  #D88B5E;
+  --c-accent-fg:     #D4734B;
+  --c-accent-muted:  #302D2A;
+  --c-link:          #D4734B;
+  --c-danger:        #D44A3C;
+  --c-warning:       #C48A2A;
+  --c-success:       #5A9E6F;
+  --c-brand:         #D4734B;
+  --c-nav:           #1A1918;
+  --c-success-glow:  rgba(90,158,111,.25);
+  --c-shadow-sm:     rgba(0,0,0,.5);
 }
 
 [data-theme="light"] {
-  --c-canvas:        #ffffff;
-  --c-surface:       #f6f8fa;
-  --c-elevated:      #eaeef2;
-  --c-border:        #d0d7de;
-  --c-border-subtle: #eaeef2;
-  --c-fg:            #1f2328;
-  --c-fg-muted:      #636c76;
-  --c-fg-subtle:     #8c959f;
-  --c-accent:        #1a7f37;
-  --c-accent-hover:  #1f883d;
-  --c-accent-fg:     #1a7f37;
-  --c-accent-muted:  #dafbe1;
-  --c-link:          #0969da;
-  --c-danger:        #d1242f;
-  --c-warning:       #9a6700;
-  --c-success:       #1a7f37;
-  --c-brand:         #1a7f37;
-  --c-nav:           #f6f8fa;
-  --c-success-glow:  rgba(26,127,55,.2);
-  --c-shadow-sm:     rgba(0,0,0,.12);
+  /* DeepTutor light palette */
+  --c-canvas:        #F0EDE7;
+  --c-surface:       #FFFFFF;
+  --c-panel:         #FAF9F6;
+  --c-elevated:      #F0EDE7;
+  --c-border:        #E8E4DE;
+  --c-border-subtle: #F0EDE7;
+  --c-fg:            #2D2B28;
+  --c-fg-muted:      #8B8580;
+  --c-fg-subtle:     #B5B0AB;
+  --c-accent:        #C35A2C;
+  --c-accent-hover:  #D4734B;
+  --c-accent-fg:     #C35A2C;
+  --c-accent-muted:  #F0EDE7;
+  --c-link:          #C35A2C;
+  --c-danger:        #D44A3C;
+  --c-warning:       #9A6700;
+  --c-success:       #3D7A55;
+  --c-brand:         #C35A2C;
+  --c-nav:           #F0EDE7;
+  --c-success-glow:  rgba(61,122,85,.18);
+  --c-shadow-sm:     rgba(0,0,0,.08);
 }
 
 /* ── Base ──────────────────────────────────────────────────────── */

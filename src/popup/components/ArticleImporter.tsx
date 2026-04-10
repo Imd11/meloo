@@ -69,7 +69,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
 
   return (
     <div style={{
-      background: 'var(--c-surface)',
+      background: 'var(--c-panel)',
       border: `1px solid ${status === 'error' ? 'var(--c-danger)' : 'var(--c-border)'}`,
       borderRadius: 12,
       padding: '10px 14px',

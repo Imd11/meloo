@@ -65,7 +65,7 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
       height: '100%',
       display: 'flex',
       flexDirection: 'column',
-      background: 'var(--c-surface)',
+      background: 'var(--c-panel)',
       borderLeft: '1px solid var(--c-border)',
     }}>
       {/* Header */}

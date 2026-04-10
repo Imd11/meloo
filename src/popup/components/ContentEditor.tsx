@@ -497,7 +497,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   return (
     <div
       style={{
-        background: 'var(--c-surface)',
+        background: 'var(--c-panel)',
         border: '1px solid var(--c-border)',
         borderRadius: 12,
         overflow: 'hidden',

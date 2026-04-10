@@ -31,11 +31,16 @@ export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
       onClick={onClick}
       style={{
         padding: 14,
-        background: isSelected ? 'var(--c-elevated)' : 'var(--c-surface)',
+        background: isSelected
+          ? 'color-mix(in srgb, var(--c-panel) 72%, var(--c-surface))'
+          : 'var(--c-panel)',
         border: `1.5px solid ${isSelected ? 'var(--c-fg)' : 'var(--c-border)'}`,
         borderRadius: 10,
         cursor: 'pointer',
-        transition: 'border-color .15s, background .15s',
+        boxShadow: isSelected
+          ? '0 8px 18px color-mix(in srgb, var(--c-shadow-sm) 20%, transparent)'
+          : 'none',
+        transition: 'border-color .15s, background .15s, box-shadow .15s',
         opacity: variant.status === 'skipped' ? 0.6 : 1,
       }}
     >

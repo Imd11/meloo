@@ -156,7 +156,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
           margin: 'auto',
           maxWidth: 1200,
           maxHeight: '90vh',
-          background: 'var(--c-surface)',
+          background: 'var(--c-canvas)',
           borderRadius: 16,
           display: 'flex',
           flexDirection: 'column',
@@ -183,7 +183,8 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
             gap: 16,
             marginTop: 16,
             padding: '12px 16px',
-            background: 'var(--c-elevated)',
+            background: 'var(--c-panel)',
+            border: '1px solid var(--c-border)',
             borderRadius: 10,
             fontSize: 13,
           }}>
@@ -216,6 +217,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
           flex: 1,
           display: 'flex',
           overflow: 'hidden',
+          background: 'var(--c-canvas)',
         }}>
           {/* Gallery Grid */}
           <div style={{
@@ -265,6 +267,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
           justifyContent: 'space-between',
           alignItems: 'center',
           flexShrink: 0,
+          background: 'var(--c-canvas)',
         }}>
           <div>
             <button
