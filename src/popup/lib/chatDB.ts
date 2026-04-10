@@ -46,6 +46,15 @@ export interface ChatMessage {
   toolSteps?: ToolStepRecord[];
   approvalRequests?: AgentApprovalRequest[];
   taskSnapshots?: TaskSnapshot[];
+  // Token 用量统计
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  };
+  cost?: number;  // USD
+  thinkingDuration?: number;  // 思考耗时 (秒)
+  thinkingStartTime?: number;  // 流式开始时间戳 (ms)，仅流式过程中使用
 }
 
 export interface ChatSession {

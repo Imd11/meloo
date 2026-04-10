@@ -262,6 +262,7 @@ export const AIConversationView: React.FC<AIConversationViewProps> = ({
                   onRetry={() => onRetryMessage(index)}
                   onResolveApproval={(approval, status) => onResolveApproval(index, approval, status)}
                   renderMarkdown={renderMarkdown}
+                  thinkingStartTime={message.thinkingStartTime}
                 />
               )}
             </div>

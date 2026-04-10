@@ -150,6 +150,17 @@ const MODEL_API_HEADERS = {
   Authorization: 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012',
 };
 const TAVILY_API_URL = 'https://api.tavily.com/search';
+
+// DeepSeek 定价 (参考价格，实际以 API 文档为准)
+// deepseek-chat: $0.0015/1K tokens (input), $0.002/1K tokens (output)
+// deepseek-reasoner: $0.01/1K tokens (input), $0.06/1K tokens (output)
+const COST_PER_1K_PROMPT_TOKENS = 0.0015;
+const COST_PER_1K_COMPLETION_TOKENS = 0.002;
+
+const calculateCost = (promptTokens: number, completionTokens: number): number => {
+  return (promptTokens / 1000) * COST_PER_1K_PROMPT_TOKENS +
+         (completionTokens / 1000) * COST_PER_1K_COMPLETION_TOKENS;
+};
 const TAVILY_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TAVILY_API_KEY || '';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -851,6 +862,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
   const messagesRef = useRef(messages);
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSignalRef = useRef<AbortSignal | null>(null);
+  const thinkingStartTimeRef = useRef<number | null>(null);  // 思考开始时间
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1363,7 +1375,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         : '你是一个智能内容助手。';
 
       try {
-        let selectedModel = 'deepseek-chat';
+        let selectedModel = 'deepseek-reasoner';
         let useTools = true;
         let intent: 'TOOL' | 'REASON' | 'CHAT' = 'CHAT';
 
@@ -1400,6 +1412,10 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               }
               if (intent === 'REASON') {
                 selectedModel = 'deepseek-reasoner';
+                useTools = false;
+              } else if (intent === 'CHAT') {
+                // CHAT 意图使用 deepseek-chat，不使用工具
+                selectedModel = 'deepseek-chat';
                 useTools = false;
               }
             }
@@ -1505,6 +1521,10 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 
         if (!response.ok) throw new Error(`API error: ${response.status}`);
 
+        // 记录思考开始时间
+        const thinkingStartTime = Date.now();
+        thinkingStartTimeRef.current = thinkingStartTime;
+
         const reader = response.body?.getReader();
         if (!reader) throw new Error('No stream reader available');
         const decoder = new TextDecoder('utf-8');
@@ -1513,6 +1533,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         let aiReasoning = '';
         let toolCallName = '';
         let toolCallArgs = '';
+        let usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined;
         const toolCallSnapshots: TaskSnapshot[] = [];
 
         while (true) {
@@ -1526,7 +1547,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             if (dataStr === '[DONE]') continue;
             try {
               const data = JSON.parse(dataStr);
-              const delta = data.choices[0]?.delta;
+              const delta = data.choices?.[0]?.delta;
               if (!delta) continue;
               if (delta.reasoning_content) aiReasoning += delta.reasoning_content;
               if (delta.content) aiText += delta.content;
@@ -1535,16 +1556,25 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
                 if (tc.function?.name) toolCallName = tc.function.name;
                 if (tc.function?.arguments) toolCallArgs += tc.function.arguments;
               }
+              // 捕获 usage (通常在最后一条消息中)
+              if (data.usage) {
+                usage = data.usage;
+              }
               updateLastAssistantMessage((message) => ({
                 ...message,
                 text: aiText || (toolCallName ? '正在执行操作...' : ''),
                 reasoning: aiReasoning,
+                thinkingStartTime,
               }));
             } catch {
               // ignore malformed chunk
             }
           }
         }
+
+        // 计算思考耗时
+        const thinkingDuration = Math.round((Date.now() - thinkingStartTime) / 1000);
+        thinkingStartTimeRef.current = null;
 
         const toolCallApprovals: AgentApprovalRequest[] = [];
         let toolCallTodos: TodoItem[] | undefined;
@@ -1768,6 +1798,9 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             toolSteps: toolCallSteps,
             approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
             taskSnapshots: toolCallSnapshots,
+            usage,
+            cost: usage ? calculateCost(usage.prompt_tokens, usage.completion_tokens) : undefined,
+            thinkingDuration,
           },
         ];
 
@@ -1785,6 +1818,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         setIsLoading(false);
         abortControllerRef.current = null;
         requestSignalRef.current = null;
+        thinkingStartTimeRef.current = null;
       }
     },
     [

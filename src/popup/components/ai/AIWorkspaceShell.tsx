@@ -285,6 +285,9 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
               0%, 100% { transform: scale(1); opacity: 0.5; }
               50% { transform: scale(1.2); opacity: 1; }
             }
+            @keyframes spin {
+              to { transform: rotate(360deg); }
+            }
             .minimal-scrollbar::-webkit-scrollbar { width: 4px; }
             .minimal-scrollbar::-webkit-scrollbar-track { background: transparent; }
             .minimal-scrollbar::-webkit-scrollbar-thumb { background: var(--c-border); border-radius: 4px; }
