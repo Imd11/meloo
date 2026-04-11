@@ -71,9 +71,9 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
             gap: 8,
             padding: '4px 12px',
             borderRadius: 999,
-            background: 'rgba(228,228,231,0.7)',
-            border: '1px solid rgba(228,228,231,0.8)',
-            color: '#71717A',
+            background: 'var(--c-accent-muted)',
+            border: '1px solid var(--c-border)',
+            color: 'var(--c-fg-muted)',
             fontSize: 13,
           }}
         >
@@ -100,41 +100,6 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   };
 
   const headingText = getHeadingText();
-
-  // 流式 shimmer 效果
-  const renderShimmer = (text: string) => (
-    <span
-      style={{
-        position: 'relative',
-        display: 'inline-block',
-      }}
-    >
-      <span
-        style={{
-          opacity: 0,
-        }}
-      >
-        {text}
-      </span>
-      <span
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          background: 'linear-gradient(110deg, transparent 40%, #18181B 48%, #18181B 52%, transparent 60%)',
-          backgroundSize: '200% 100%',
-          backgroundRepeat: 'no-repeat',
-          WebkitBackgroundClip: 'text',
-          WebkitTextFillColor: 'transparent',
-          animation: 'lightSweep 1.7s infinite linear',
-        }}
-      >
-        {text}
-      </span>
-    </span>
-  );
 
   return (
     <div style={{ marginBottom: '12px', position: 'relative' }}>
@@ -173,9 +138,7 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
         <BrainIcon size={12} className="shrink-0" />
 
         {/* Heading Text */}
-        <span style={{ color: 'var(--c-fg-muted)' }}>
-          {isStreaming ? renderShimmer(headingText) : headingText}
-        </span>
+        <span>{headingText}</span>
 
         {/* Loading spinner when streaming */}
         {isStreaming && (

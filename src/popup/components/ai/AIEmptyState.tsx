@@ -41,12 +41,12 @@ export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
           width: 72,
           height: 72,
           borderRadius: '50%',
-          background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+          background: 'linear-gradient(135deg, #D4734B 0%, #C35A2C 100%)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           marginBottom: 28,
-          boxShadow: '0 8px 32px rgba(102, 126, 234, 0.35)',
+          boxShadow: '0 8px 32px rgba(196, 90, 44, 0.35)',
           fontSize: 32,
         }}
       >

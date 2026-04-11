@@ -17,8 +17,8 @@ export const AIUserMessage: React.FC<AIUserMessageProps> = ({
         borderRadius: 12,
         fontSize: 13,
         lineHeight: 1.6,
-        color: '#fff',
-        background: '#18181B',
+        color: 'var(--c-fg)',
+        background: 'var(--c-accent-muted)',
         borderBottomRightRadius: 4,
         whiteSpace: 'pre-wrap',
       }}
