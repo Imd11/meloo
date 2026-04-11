@@ -8,6 +8,7 @@ import { ArticleImporter } from './components/ArticleImporter';
 import { PlatformGrid } from './components/PlatformGrid';
 import { SyncStatus } from './components/SyncStatus';
 import { FileTree } from './components/FileTree';
+import { ThemeAmbience } from './components/ThemeAmbience';
 import { useSyncState } from './hooks/useSyncState';
 import { useDraftAutoSave, useDraftRestore, clearDraft } from './hooks/useDraft';
 import { usePlatformLoginStatus } from './hooks/usePlatformLoginStatus';
@@ -51,6 +52,33 @@ const MonitorIcon = () => (
   </svg>
 );
 
+const CloudSunIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 2v2" />
+    <path d="m4.93 4.93 1.41 1.41" />
+    <path d="M20 12h2" />
+    <path d="m19.07 4.93-1.41 1.41" />
+    <path d="M15 14a4 4 0 1 0-7.9 1.06A3.5 3.5 0 1 0 8.5 22H17a4 4 0 0 0 0-8 5 5 0 0 0-2-.42" />
+  </svg>
+);
+
+const MoonStarIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    <path d="M18 2v4" />
+    <path d="M16 4h4" />
+  </svg>
+);
+
+const CloudRainIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M16 13a4 4 0 0 0-.88-7.9A5 5 0 0 0 5 8a4 4 0 0 0 1 7.87" />
+    <path d="M8 19v2" />
+    <path d="M12 17v4" />
+    <path d="M16 19v2" />
+  </svg>
+);
+
 const RefreshIcon = () => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
     <path d="M8 2.5A5.5 5.5 0 1 0 13.5 8H12a4 4 0 1 1-1.172-2.828L9.414 6.586A.5.5 0 0 0 9.707 7.5H13.5a.5.5 0 0 0 .5-.5V3.207a.5.5 0 0 0-.854-.354L12.12 3.88A5.48 5.48 0 0 0 8 2.5z"/>
@@ -64,9 +92,12 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const themeOptions: { mode: ThemeMode; label: string; icon: React.ReactNode }[] = [
-    { mode: 'light', label: t('theme.light'), icon: <SunIcon /> },
-    { mode: 'dark', label: t('theme.dark'), icon: <MoonIcon /> },
     { mode: 'system', label: t('theme.system'), icon: <MonitorIcon /> },
+    { mode: 'light', label: t('theme.light'), icon: <SunIcon /> },
+    { mode: 'night', label: t('theme.night'), icon: <MoonIcon /> },
+    { mode: 'sunny', label: t('theme.sunny'), icon: <CloudSunIcon /> },
+    { mode: 'moonlight', label: t('theme.moonlight'), icon: <MoonStarIcon /> },
+    { mode: 'rainy', label: t('theme.rainy'), icon: <CloudRainIcon /> },
   ];
 
   // Close on outside click
@@ -79,7 +110,7 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  const current = themeOptions.find((o) => o.mode === mode) ?? themeOptions[2];
+  const current = themeOptions.find((o) => o.mode === mode) ?? themeOptions[0];
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
@@ -113,7 +144,7 @@ const ThemePicker: React.FC<{ mode: ThemeMode; setMode: (m: ThemeMode) => void }
         <div style={{
           position: 'absolute', top: 'calc(100% + 6px)', right: 0,
           background: 'var(--c-surface)', border: '1px solid var(--c-border)',
-          borderRadius: 10, padding: 4, minWidth: 140,
+          borderRadius: 10, padding: 4, minWidth: 180,
           boxShadow: '0 8px 24px var(--c-shadow-sm)',
           zIndex: 100,
         }}>
@@ -794,8 +825,10 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div style={{ height: '100vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--c-canvas)' }}>
+    <div style={{ height: '100vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      <ThemeAmbience mode={themeMode} />
 
+      <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
       {/* ── Nav bar ─────────────────────────────────────────────────── */}
       <header style={{
         flexShrink: 0,
@@ -888,7 +921,7 @@ export const App: React.FC = () => {
         <div
           className={editorScroll.scrollbarClassName}
           onScroll={editorScroll.handleScroll}
-          style={{ overflowY: 'auto', scrollbarGutter: 'stable', background: 'var(--c-canvas)' }}
+          style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}
         >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '20px 0 60px' }}>
           <div>
@@ -1076,6 +1109,7 @@ export const App: React.FC = () => {
         </div>
 
       </main>
+      </div>
 
       <AIWorkspaceShell
         state={aiState}

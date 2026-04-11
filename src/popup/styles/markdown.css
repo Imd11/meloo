@@ -206,11 +206,11 @@
 
 /* ── Prism theme overrides (adapt to dark/light) ── */
 
-/* Light */
+/* Light - warm tones matching DeepTutor palette */
 .cs-md .token.comment,
 .cs-md .token.prolog,
 .cs-md .token.doctype,
-.cs-md .token.cdata      { color: #6a737d; }
+.cs-md .token.cdata      { color: #8B8580; }
 
 .cs-md .token.punctuation { color: var(--c-fg-muted); }
 
@@ -219,55 +219,80 @@
 .cs-md .token.boolean,
 .cs-md .token.number,
 .cs-md .token.constant,
-.cs-md .token.symbol      { color: #005cc5; }
+.cs-md .token.symbol      { color: #7C5C2E; }
 
 .cs-md .token.selector,
 .cs-md .token.attr-name,
 .cs-md .token.string,
 .cs-md .token.char,
-.cs-md .token.builtin     { color: #032f62; }
+.cs-md .token.builtin     { color: #3D7A55; }
 
 .cs-md .token.operator,
 .cs-md .token.entity,
-.cs-md .token.url         { color: #d73a49; }
+.cs-md .token.url         { color: #C35A2C; }
 
 .cs-md .token.atrule,
 .cs-md .token.attr-value,
-.cs-md .token.keyword     { color: #d73a49; }
+.cs-md .token.keyword     { color: #C35A2C; }
 
-.cs-md .token.function    { color: #6f42c1; }
+.cs-md .token.function    { color: #7C5CB8; }
 .cs-md .token.regex,
-.cs-md .token.important   { color: #e36209; }
-.cs-md .token.variable    { color: #e36209; }
+.cs-md .token.important   { color: #9A6700; }
+.cs-md .token.variable    { color: #9A6700; }
 
-/* Dark theme overrides */
-[data-theme="dark"] .cs-md .token.comment,
-[data-theme="dark"] .cs-md .token.prolog,
-[data-theme="dark"] .cs-md .token.doctype,
-[data-theme="dark"] .cs-md .token.cdata      { color: #8b949e; }
+/* Night / Moonlight - cool dark tokens */
+[data-theme="night"] .cs-md .token.comment,
+[data-theme="night"] .cs-md .token.prolog,
+[data-theme="night"] .cs-md .token.doctype,
+[data-theme="night"] .cs-md .token.cdata,
+[data-theme="moonlight"] .cs-md .token.comment,
+[data-theme="moonlight"] .cs-md .token.prolog,
+[data-theme="moonlight"] .cs-md .token.doctype,
+[data-theme="moonlight"] .cs-md .token.cdata      { color: #8f8a83; }
 
-[data-theme="dark"] .cs-md .token.property,
-[data-theme="dark"] .cs-md .token.tag,
-[data-theme="dark"] .cs-md .token.boolean,
-[data-theme="dark"] .cs-md .token.number,
-[data-theme="dark"] .cs-md .token.constant,
-[data-theme="dark"] .cs-md .token.symbol      { color: #79c0ff; }
+[data-theme="night"] .cs-md .token.property,
+[data-theme="night"] .cs-md .token.tag,
+[data-theme="night"] .cs-md .token.boolean,
+[data-theme="night"] .cs-md .token.number,
+[data-theme="night"] .cs-md .token.constant,
+[data-theme="night"] .cs-md .token.symbol,
+[data-theme="moonlight"] .cs-md .token.property,
+[data-theme="moonlight"] .cs-md .token.tag,
+[data-theme="moonlight"] .cs-md .token.boolean,
+[data-theme="moonlight"] .cs-md .token.number,
+[data-theme="moonlight"] .cs-md .token.constant,
+[data-theme="moonlight"] .cs-md .token.symbol      { color: #d5b389; }
 
-[data-theme="dark"] .cs-md .token.selector,
-[data-theme="dark"] .cs-md .token.attr-name,
-[data-theme="dark"] .cs-md .token.string,
-[data-theme="dark"] .cs-md .token.char,
-[data-theme="dark"] .cs-md .token.builtin     { color: #a5d6ff; }
+[data-theme="night"] .cs-md .token.selector,
+[data-theme="night"] .cs-md .token.attr-name,
+[data-theme="night"] .cs-md .token.string,
+[data-theme="night"] .cs-md .token.char,
+[data-theme="night"] .cs-md .token.builtin,
+[data-theme="moonlight"] .cs-md .token.selector,
+[data-theme="moonlight"] .cs-md .token.attr-name,
+[data-theme="moonlight"] .cs-md .token.string,
+[data-theme="moonlight"] .cs-md .token.char,
+[data-theme="moonlight"] .cs-md .token.builtin     { color: #9ec3b3; }
 
-[data-theme="dark"] .cs-md .token.operator,
-[data-theme="dark"] .cs-md .token.entity,
-[data-theme="dark"] .cs-md .token.url,
-[data-theme="dark"] .cs-md .token.atrule,
-[data-theme="dark"] .cs-md .token.attr-value,
-[data-theme="dark"] .cs-md .token.keyword     { color: #ff7b72; }
+[data-theme="night"] .cs-md .token.operator,
+[data-theme="night"] .cs-md .token.entity,
+[data-theme="night"] .cs-md .token.url,
+[data-theme="night"] .cs-md .token.atrule,
+[data-theme="night"] .cs-md .token.attr-value,
+[data-theme="night"] .cs-md .token.keyword,
+[data-theme="moonlight"] .cs-md .token.operator,
+[data-theme="moonlight"] .cs-md .token.entity,
+[data-theme="moonlight"] .cs-md .token.url,
+[data-theme="moonlight"] .cs-md .token.atrule,
+[data-theme="moonlight"] .cs-md .token.attr-value,
+[data-theme="moonlight"] .cs-md .token.keyword     { color: #b7bcff; }
 
-[data-theme="dark"] .cs-md .token.function    { color: #d2a8ff; }
+[data-theme="night"] .cs-md .token.function,
+[data-theme="moonlight"] .cs-md .token.function    { color: #d0b5ff; }
 
-[data-theme="dark"] .cs-md .token.regex,
-[data-theme="dark"] .cs-md .token.important,
-[data-theme="dark"] .cs-md .token.variable    { color: #ffa657; }
+[data-theme="night"] .cs-md .token.regex,
+[data-theme="night"] .cs-md .token.important,
+[data-theme="night"] .cs-md .token.variable,
+[data-theme="moonlight"] .cs-md .token.regex,
+[data-theme="moonlight"] .cs-md .token.important,
+[data-theme="moonlight"] .cs-md .token.variable    { color: #e6c27d; }
