@@ -833,7 +833,6 @@ export const App: React.FC = () => {
       <header style={{
         flexShrink: 0,
         background: 'var(--c-nav)',
-        borderBottom: '1px solid var(--c-border-subtle)',
         backdropFilter: 'blur(12px)',
         zIndex: 50,
       }}>
