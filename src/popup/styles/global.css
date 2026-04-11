@@ -24,7 +24,7 @@
   --c-warning:       #c89b45;
   --c-success:       #7d9d7a;
   --c-brand:         #d2b38a;
-  --c-nav:           rgba(9, 9, 9, 0.82);
+  --c-nav:           transparent;
   --c-success-glow:  rgba(125, 157, 122, 0.24);
   --c-shadow-sm:     rgba(0, 0, 0, 0.52);
   --c-ambient-base:  #080808;
@@ -51,7 +51,7 @@
   --c-warning:       #9b6d14;
   --c-success:       #4e7b58;
   --c-brand:         #b86235;
-  --c-nav:           rgba(242, 239, 233, 0.88);
+  --c-nav:           transparent;
   --c-success-glow:  rgba(78, 123, 88, 0.18);
   --c-shadow-sm:     rgba(48, 36, 29, 0.1);
   --c-ambient-base:  #f0ede7;
@@ -78,7 +78,7 @@
   --c-warning:       #9e7423;
   --c-success:       #527a4b;
   --c-brand:         #c7743e;
-  --c-nav:           rgba(244, 241, 235, 0.68);
+  --c-nav:           transparent;
   --c-success-glow:  rgba(82, 122, 75, 0.2);
   --c-shadow-sm:     rgba(59, 42, 25, 0.12);
   --c-ambient-base:  #f2efe9;
@@ -105,7 +105,7 @@
   --c-warning:       #c7a86a;
   --c-success:       #85a79d;
   --c-brand:         #b6bbff;
-  --c-nav:           rgba(9, 11, 17, 0.7);
+  --c-nav:           transparent;
   --c-success-glow:  rgba(133, 167, 157, 0.22);
   --c-shadow-sm:     rgba(0, 3, 10, 0.45);
   --c-ambient-base:  #090b10;
@@ -132,7 +132,7 @@
   --c-warning:       #8e7447;
   --c-success:       #5d7b6b;
   --c-brand:         #5e748c;
-  --c-nav:           rgba(224, 229, 235, 0.66);
+  --c-nav:           transparent;
   --c-success-glow:  rgba(93, 123, 107, 0.2);
   --c-shadow-sm:     rgba(34, 45, 58, 0.14);
   --c-ambient-base:  #9aa4b0;
