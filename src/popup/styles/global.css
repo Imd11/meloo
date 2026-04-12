@@ -207,7 +207,7 @@ html, body {
 }
 
 [data-theme="sunny"] .meloo-theme-ambience__video--sunny {
-  opacity: .84;
+  opacity: 1;
 }
 
 [data-theme="moonlight"] .meloo-theme-ambience__video--moonlight {

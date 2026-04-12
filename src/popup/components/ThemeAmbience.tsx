@@ -39,6 +39,7 @@ export const ThemeAmbience: React.FC<ThemeAmbienceProps> = ({ mode }) => {
   const activeMediaTheme = (mediaThemes.includes(effectiveTheme as MediaTheme)
     ? effectiveTheme
     : null) as MediaTheme | null;
+  const showAtmosphereOverlay = activeMediaTheme === null;
 
   const videoRefs = React.useRef<Record<MediaTheme, HTMLVideoElement | null>>({
     sunny: null,
@@ -176,8 +177,8 @@ export const ThemeAmbience: React.FC<ThemeAmbienceProps> = ({ mode }) => {
         loop
       />
 
-      <div className="meloo-theme-ambience__veil" />
-      <div className="meloo-theme-ambience__glow" />
+      {showAtmosphereOverlay ? <div className="meloo-theme-ambience__veil" /> : null}
+      {showAtmosphereOverlay ? <div className="meloo-theme-ambience__glow" /> : null}
     </div>
   );
 };
