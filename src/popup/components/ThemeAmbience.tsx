@@ -10,8 +10,8 @@ type MediaTheme = 'sunny' | 'moonlight' | 'rainy';
 
 const videoSources: Record<MediaTheme, string> = {
   sunny: chrome.runtime.getURL('assets/ambient/leaves.mp4'),
-  moonlight: chrome.runtime.getURL('assets/ambient/moon.mp4'),
-  rainy: chrome.runtime.getURL('assets/ambient/rain.mp4'),
+  moonlight: chrome.runtime.getURL('assets/ambient/月光youtube2.mp4'),
+  rainy: chrome.runtime.getURL('assets/ambient/西湖下雨.mp4'),
 };
 
 const audioSources: Record<MediaTheme, string> = {
