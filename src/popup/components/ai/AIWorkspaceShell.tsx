@@ -73,6 +73,16 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
   const messagesContainerRef = React.useRef<HTMLDivElement | null>(null);
   const panelRef = React.useRef<HTMLDivElement | null>(null);
 
+  const applyTopIconHover = React.useCallback((button: HTMLButtonElement) => {
+    button.style.background = 'var(--c-elevated)';
+    button.style.color = 'var(--c-fg)';
+  }, []);
+
+  const resetTopIconHover = React.useCallback((button: HTMLButtonElement, active = false) => {
+    button.style.background = active ? 'var(--c-elevated)' : 'none';
+    button.style.color = active ? 'var(--c-fg)' : 'var(--c-fg-muted)';
+  }, []);
+
   const handleOpenChat = React.useCallback(() => {
     if (closeTimeoutRef.current !== null) {
       window.clearTimeout(closeTimeoutRef.current);
@@ -344,9 +354,15 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
                     cursor: 'pointer',
                     color: 'var(--c-fg-muted)',
                     display: 'flex',
-                    padding: 4,
-                    borderRadius: 4,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 26,
+                    height: 26,
+                    borderRadius: 7,
+                    transition: 'background .1s, color .1s',
                   }}
+                  onMouseEnter={(event) => applyTopIconHover(event.currentTarget)}
+                  onMouseLeave={(event) => resetTopIconHover(event.currentTarget)}
                 >
                   <NewChatIcon />
                 </button>
@@ -359,9 +375,15 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
                     cursor: 'pointer',
                     color: isHistoryOpen ? 'var(--c-fg)' : 'var(--c-fg-muted)',
                     display: 'flex',
-                    padding: 4,
-                    borderRadius: 4,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 26,
+                    height: 26,
+                    borderRadius: 7,
+                    transition: 'background .1s, color .1s',
                   }}
+                  onMouseEnter={(event) => applyTopIconHover(event.currentTarget)}
+                  onMouseLeave={(event) => resetTopIconHover(event.currentTarget, isHistoryOpen)}
                 >
                   <HistoryIcon />
                 </button>
@@ -397,9 +419,16 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
                   cursor: 'pointer',
                   color: 'var(--c-fg-muted)',
                   display: 'flex',
-                  padding: 4,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 26,
+                  height: 26,
+                  borderRadius: 7,
+                  transition: 'background .1s, color .1s',
                 }}
                 title={t('ai.close')}
+                onMouseEnter={(event) => applyTopIconHover(event.currentTarget)}
+                onMouseLeave={(event) => resetTopIconHover(event.currentTarget)}
               >
                 <CloseIcon />
               </button>
