@@ -24,6 +24,7 @@ export interface AgentApprovalPayload {
   sourceFileName?: string;
   sourceTitle?: string;
   sourceContent?: string;
+  applyMode?: 'review' | 'insert_at_cursor';
 }
 
 export interface AgentApprovalDraft {

@@ -42,6 +42,7 @@ export interface AppContextData {
   selectedPlatforms: string[];
   loginStatuses: Map<string, string>;
   onApplyContent?: (newContent: string) => void;
+  onInsertContentAtCursor?: (newContent: string) => void;
   onApplyTitle?: (newTitle: string) => void;
   onOpenFile?: (fileName: string) => void;
   onCreateFile?: (fileName: string) => void;
@@ -740,7 +741,11 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         updatedAt: now,
       };
       await agentDB.approvals.put(approval);
-      if (approval.kind === 'content_apply' && appContext?.onStageContentReview) {
+      if (
+        approval.kind === 'content_apply' &&
+        approval.payload.applyMode !== 'insert_at_cursor' &&
+        appContext?.onStageContentReview
+      ) {
         appContext.onStageContentReview(approval, async () => {});
       }
       return approval;
@@ -950,19 +955,19 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             const nextTitle = typeof args.title === 'string' ? args.title : undefined;
             if (!nextContent && !nextTitle) return { output: '没有可写入编辑器的标题或内容。', status: 'error' };
             return {
-              output: [
-                nextTitle ? `已准备标题《${nextTitle}》` : '',
-                nextContent ? `已准备正文，长度 ${nextContent.length} 字` : '',
-                '等待你确认后写入编辑器',
-              ]
-                .filter(Boolean)
-                .join('；'),
+              output: nextContent
+                ? `已生成内容，点击“填入编辑区”即可插入当前光标位置`
+                : '已准备标题，等待你确认后写入编辑器',
               status: 'waiting_approval',
               approvalDraft: {
                 kind: 'content_apply',
-                title: '应用 AI 生成内容',
-                summary: 'AI 已准备好新的标题或正文，确认后才会写入当前编辑区。',
-                payload: { title: nextTitle, content: nextContent },
+                title: '填入编辑区',
+                summary: 'AI 已生成内容。',
+                payload: {
+                  title: nextTitle,
+                  content: nextContent,
+                  applyMode: 'insert_at_cursor',
+                },
               },
             };
           }
@@ -1519,8 +1524,17 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
       nextMessages[messageIndex] = nextMessage;
 
       if (status === 'accepted') {
-        if (approval.payload.title?.trim()) appContext?.onApplyTitle?.(approval.payload.title);
-        if (approval.payload.content?.trim()) appContext?.onApplyContent?.(approval.payload.content);
+        if (approval.payload.applyMode === 'insert_at_cursor') {
+          if (approval.payload.content?.trim()) {
+            appContext?.onInsertContentAtCursor?.(approval.payload.content);
+          }
+          if (approval.payload.title?.trim() && !appContext?.onInsertContentAtCursor) {
+            appContext?.onApplyTitle?.(approval.payload.title);
+          }
+        } else {
+          if (approval.payload.title?.trim()) appContext?.onApplyTitle?.(approval.payload.title);
+          if (approval.payload.content?.trim()) appContext?.onApplyContent?.(approval.payload.content);
+        }
       }
 
       setMessages(nextMessages);

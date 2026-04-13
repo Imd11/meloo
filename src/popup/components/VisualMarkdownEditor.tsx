@@ -16,6 +16,7 @@ import {
 interface VisualMarkdownEditorProps {
   content: string;
   onChange: (value: string) => void;
+  onRegisterInsertTextHandler?: (handler: ((text: string) => void) | null) => void;
   placeholder?: string;
 }
 
@@ -1129,6 +1130,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
 export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   content,
   onChange,
+  onRegisterInsertTextHandler,
   placeholder = BLOCK_PLACEHOLDER,
 }) => {
   const turndown = useMemo(
@@ -1145,6 +1147,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<string, HTMLDivElement>());
+  const lastSelectionRangeRef = useRef<Range | null>(null);
   const lastSerializedRef = useRef(content);
   const selectionInProgressRef = useRef(false);
   const inlineBubbleMouseSelectionRef = useRef(false);
@@ -1483,6 +1486,56 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     commitBlocks(nextBlocks);
     return true;
   }, [commitBlocks, parseBlocksFromEditorRoot, updateBlocksAndFocus]);
+
+  const insertTextAtCursor = useCallback((text: string) => {
+    if (!text) return;
+
+    const root = rootRef.current;
+    if (!root) return;
+
+    root.focus();
+
+    const selection = window.getSelection();
+    if (!selection) return;
+
+    selection.removeAllRanges();
+    const savedRange = lastSelectionRangeRef.current;
+
+    if (
+      savedRange &&
+      isNodeConnectedToDocument(savedRange.startContainer) &&
+      isNodeConnectedToDocument(savedRange.endContainer) &&
+      root.contains(savedRange.startContainer) &&
+      root.contains(savedRange.endContainer)
+    ) {
+      selection.addRange(savedRange.cloneRange());
+    } else {
+      const lastBlock = blocksRef.current[blocksRef.current.length - 1];
+      const lastNode = lastBlock ? blockRefs.current.get(lastBlock.id) : null;
+      if (lastNode) {
+        focusBlockBoundary(lastNode, 'end');
+      }
+    }
+
+    insertPlainTextAtSelection(text);
+
+    requestAnimationFrame(() => {
+      syncEditorFromRootDom();
+      updateActiveEditingBlockFromSelection();
+      const nextSelection = window.getSelection();
+      if (!nextSelection || nextSelection.rangeCount === 0) return;
+      try {
+        lastSelectionRangeRef.current = nextSelection.getRangeAt(0).cloneRange();
+      } catch {
+        lastSelectionRangeRef.current = null;
+      }
+    });
+  }, [syncEditorFromRootDom, updateActiveEditingBlockFromSelection]);
+
+  useEffect(() => {
+    onRegisterInsertTextHandler?.(insertTextAtCursor);
+    return () => onRegisterInsertTextHandler?.(null);
+  }, [insertTextAtCursor, onRegisterInsertTextHandler]);
 
   const applyMultiBlockSelectionMutation = useCallback(
     (insertedText: string | null): boolean => {
@@ -2237,6 +2290,20 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   useEffect(() => {
     const handleSelectionChange = (): void => {
       updateActiveEditingBlockFromSelection();
+      const selection = window.getSelection();
+      if (
+        selection &&
+        selection.rangeCount > 0 &&
+        rootRef.current &&
+        rootRef.current.contains(selection.anchorNode) &&
+        rootRef.current.contains(selection.focusNode)
+      ) {
+        try {
+          lastSelectionRangeRef.current = selection.getRangeAt(0).cloneRange();
+        } catch {
+          lastSelectionRangeRef.current = null;
+        }
+      }
       if (selectionInProgressRef.current) {
         hideInlineBubble();
         return;

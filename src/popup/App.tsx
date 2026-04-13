@@ -374,6 +374,7 @@ export const App: React.FC = () => {
   const filesRef = useRef<FileEntry[]>([]);
   const titleRef = useRef(title);
   const contentRef = useRef(content);
+  const insertEditorContentRef = useRef<((text: string) => void) | null>(null);
   const selectedPlatformsRef = useRef(selectedPlatforms);
   const activeFileRef = useRef<FileEntry | null>(null);
   const autoPublishRef = useRef(autoPublish);
@@ -557,6 +558,19 @@ export const App: React.FC = () => {
     syncActiveFileDocument(title, newContent);
   };
 
+  const handleInsertEditorContent = useCallback((text: string) => {
+    if (!text) return;
+
+    if (insertEditorContentRef.current) {
+      insertEditorContentRef.current(text);
+      return;
+    }
+
+    const nextContent = `${contentRef.current}${text}`;
+    setContent(nextContent);
+    syncActiveFileDocument(titleRef.current, nextContent);
+  }, []);
+
   const handleOpenFile = (entry: FileEntry) => {
     void openFile(entry, { title, content });
   };
@@ -604,6 +618,7 @@ export const App: React.FC = () => {
     selectedPlatforms,
     loginStatuses,
     onApplyContent: handleEditorContentChange,
+    onInsertContentAtCursor: handleInsertEditorContent,
     onApplyTitle: handleEditorTitleChange,
     onOpenFile: (fileName: string) => {
       const entry = filesRef.current.find(f => f.name === fileName);
@@ -773,7 +788,12 @@ export const App: React.FC = () => {
 
     const restorePendingApproval = async () => {
       const approvals = await agentDB.approvals
-        .filter((entry) => entry.kind === 'content_apply' && entry.status === 'pending')
+        .filter(
+          (entry) =>
+            entry.kind === 'content_apply' &&
+            entry.status === 'pending' &&
+            entry.payload.applyMode !== 'insert_at_cursor',
+        )
         .toArray();
 
       if (!approvals.length || cancelled) return;
@@ -941,6 +961,9 @@ export const App: React.FC = () => {
           <ContentEditor
             contentType={EDITOR_CONTENT_TYPE} title={title} onTitleChange={handleEditorTitleChange}
             content={content} onContentChange={handleEditorContentChange}
+            onRegisterInsertContentHandler={(handler) => {
+              insertEditorContentRef.current = handler;
+            }}
             activeFileName={currentFile?.name}
             fileSyncState={activeFile ? fileSyncState : 'idle'}
             stagedReview={stagedContentReview?.approval ?? null}

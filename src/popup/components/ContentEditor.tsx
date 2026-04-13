@@ -20,6 +20,7 @@ interface ContentEditorProps {
   onTitleChange: (v: string) => void;
   content: string;
   onContentChange: (v: string) => void;
+  onRegisterInsertContentHandler?: (handler: ((text: string) => void) | null) => void;
   activeFileName?: string;
   fileSyncState?: FileSyncState;
   stagedReview?: AgentApprovalRequest | null;
@@ -56,6 +57,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   onTitleChange,
   content,
   onContentChange,
+  onRegisterInsertContentHandler,
   activeFileName,
   fileSyncState = 'idle',
   stagedReview = null,
@@ -77,6 +79,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const currentLength = content.length;
   const nearLimit = currentLength > limit * 0.9;
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const visualInsertHandlerRef = useRef<((text: string) => void) | null>(null);
   const reviewHoverTimeoutRef = useRef<number | null>(null);
   const [articleMode, setArticleMode] = useState<ArticleEditorMode>('visual');
   const [reviewDecisions, setReviewDecisions] = useState<Record<string, ReviewDecision>>({});
@@ -407,6 +410,34 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     }
   };
 
+  useEffect(() => {
+    const insertAtCursor = (text: string) => {
+      if (!text || stagedReview) return;
+
+      if (contentType === 'article' && articleMode === 'visual' && visualInsertHandlerRef.current) {
+        visualInsertHandlerRef.current(text);
+        return;
+      }
+
+      const textarea = sourceTextareaRef.current;
+      const start = textarea ? textarea.selectionStart : content.length;
+      const end = textarea ? textarea.selectionEnd : content.length;
+      const nextContent = `${content.slice(0, start)}${text}${content.slice(end)}`;
+      const nextCursor = start + text.length;
+
+      onContentChange(nextContent);
+
+      if (!textarea) return;
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(nextCursor, nextCursor);
+      });
+    };
+
+    onRegisterInsertContentHandler?.(insertAtCursor);
+    return () => onRegisterInsertContentHandler?.(null);
+  }, [articleMode, content, contentType, onContentChange, onRegisterInsertContentHandler, stagedReview]);
+
   const renderEditorBody = () => {
     if (stagedReview) {
       if (!stagedReviewMatchesContext) {
@@ -458,6 +489,9 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         <VisualMarkdownEditor
           content={content}
           onChange={onContentChange}
+          onRegisterInsertTextHandler={(handler) => {
+            visualInsertHandlerRef.current = handler;
+          }}
           placeholder={t('editor.bodyPlaceholder')}
         />
       );

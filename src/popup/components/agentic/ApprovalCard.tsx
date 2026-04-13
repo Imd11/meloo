@@ -27,9 +27,47 @@ const STATUS_META = {
 
 export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, onReject }) => {
   const statusMeta = STATUS_META[approval.status];
+  const isInsertAtCursor = approval.payload.applyMode === 'insert_at_cursor';
   const titleChanged = typeof approval.payload.title === 'string' && approval.payload.title.trim().length > 0;
   const contentLength = approval.payload.content?.length ?? 0;
   const primaryActionLabel = approval.kind === 'content_apply' && approval.status === 'pending' ? '审阅修改' : '接受';
+
+  if (isInsertAtCursor) {
+    return (
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '8px 10px',
+          borderRadius: 12,
+          border: '1px solid color-mix(in srgb, var(--c-border) 74%, transparent)',
+          background: 'color-mix(in srgb, var(--c-canvas) 88%, transparent)',
+          width: 'fit-content',
+          maxWidth: '100%',
+        }}
+      >
+        <button
+          type="button"
+          disabled={approval.status !== 'pending'}
+          onClick={() => onAccept(approval)}
+          style={{
+            padding: '8px 14px',
+            borderRadius: 999,
+            border: '1px solid color-mix(in srgb, var(--c-border) 74%, transparent)',
+            background: approval.status === 'pending' ? 'var(--c-fg)' : 'var(--c-elevated)',
+            color: approval.status === 'pending' ? 'var(--c-canvas)' : 'var(--c-fg-subtle)',
+            cursor: approval.status === 'pending' ? 'pointer' : 'default',
+            fontSize: 12.5,
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {approval.status === 'accepted' ? '已填入编辑区' : '填入编辑区'}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
