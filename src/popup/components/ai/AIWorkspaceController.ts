@@ -222,7 +222,7 @@ const shouldContinueIntoContentTransform = (userText: string) => {
   const transformKeywords = /(润色|改写|优化|翻译|续写|总结|扩写|精简|压缩|修复|修改|重写)/.test(trimmed);
   if (!transformKeywords) return false;
 
-  const readOnlyKeywords = /(是什么|看一下|读一下|读取|查看|展示|给我看看|当前.*内容|显示一下)/.test(trimmed);
+  const readOnlyKeywords = /(是什么|看一下|读一下|读取|查看|展示|给我看看|显示一下)/.test(trimmed);
   return !readOnlyKeywords;
 };
 
