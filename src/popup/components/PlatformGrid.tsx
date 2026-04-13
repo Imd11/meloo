@@ -181,6 +181,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
   const connectedIds = platforms
     .filter((p) => loginStatuses.get(p.id) === 'connected').map((p) => p.id);
   const allSelected = platforms.length > 0 && platforms.every((p) => selected.includes(p.id));
+  const hasSelectedConnected = connectedIds.some((id) => selected.includes(id));
 
   /** Open platform login page in a new tab */
   const openLogin = (e: React.MouseEvent, publishUrl: string) => {
@@ -210,10 +211,16 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
         </div>
         <div style={{ display: 'flex', gap: 12 }}>
           <button
-            onClick={() => onChange(connectedIds)}
+            onClick={() => {
+              if (hasSelectedConnected) {
+                onChange(selected.filter((id) => !connectedIds.includes(id)));
+                return;
+              }
+              onChange(Array.from(new Set([...selected, ...connectedIds])));
+            }}
             style={{ fontSize: 12, color: 'var(--c-accent-fg)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
-            {t('action.selectConnected')}
+            {hasSelectedConnected ? t('action.clearSelection') : t('action.selectConnected')}
           </button>
           <button
             onClick={() => onChange(allSelected ? [] : platforms.map((p) => p.id))}
