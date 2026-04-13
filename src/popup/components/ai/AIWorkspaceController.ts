@@ -215,6 +215,17 @@ const shouldForceToolIntent = (userText: string) => {
   return fileKeywords || transformKeywords || publishKeywords || taskKeywords || researchKeywords || editorStateKeywords;
 };
 
+const shouldContinueIntoContentTransform = (userText: string) => {
+  const trimmed = userText.trim();
+  if (!trimmed) return false;
+
+  const transformKeywords = /(润色|改写|优化|翻译|续写|总结|扩写|精简|压缩|修复|修改|重写)/.test(trimmed);
+  if (!transformKeywords) return false;
+
+  const readOnlyKeywords = /(是什么|看一下|读一下|读取|查看|展示|给我看看|当前.*内容|显示一下)/.test(trimmed);
+  return !readOnlyKeywords;
+};
+
 const buildTransformInstruction = (args: Record<string, any>) => {
   const explicitInstruction = typeof args.instruction === 'string' ? args.instruction.trim() : '';
   if (explicitInstruction) {
@@ -260,7 +271,7 @@ const buildToolDefinitions = () => [
     type: 'function',
     function: {
       name: 'read_current_editor_state',
-      description: '读取当前编辑器状态，包括当前 tab、标题、当前文件和正文内容。适用于用户询问当前创作区文案或当前正文是什么。',
+      description: '读取当前编辑器状态，包括标题、当前文件和正文内容。只适用于用户询问当前创作区文案或当前正文是什么，不适用于润色、改写、翻译这类修改请求。',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -334,7 +345,7 @@ const buildToolDefinitions = () => [
     type: 'function',
     function: {
       name: 'transform_editor_content',
-      description: '基于当前编辑器内容或指定本地文件内容，执行翻译、润色、改写、续写、总结等内容变换，并把结果写回编辑器。若提供 sourceFileName，则从该文件读取源内容；否则使用当前编辑器内容。',
+      description: '基于当前编辑器内容或指定本地文件内容，执行翻译、润色、改写、续写、总结等内容变换。若提供 sourceFileName，则从该文件读取源内容；否则直接使用当前编辑器内容。对于润色、改写、翻译当前内容的请求，应优先调用这个工具，不要先读取编辑器状态。',
       parameters: {
         type: 'object',
         properties: {
@@ -1041,7 +1052,8 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 - 已选择发布平台：${getPlatformNames(appContext.selectedPlatforms) || '无'}
 - 已连接平台：${getPlatformNames(connectedPlatformIds) || '无'}
 
-如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。`
+如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。
+如果用户要求润色、改写、优化、翻译、续写当前内容，请直接使用内容修改工具，不要先读取当前编辑器状态。`
         : '你是一个智能内容助手。';
 
       let thinkingStartTime: number | undefined;
@@ -1197,11 +1209,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         let toolCallSteps: ToolStepRecord[] | undefined;
         let latestToolOutput = '';
 
-        const updateFallbackToolStep = (updater: (step: ToolStepRecord) => ToolStepRecord) => {
-          if (!toolCallSteps?.length) return;
-          toolCallSteps = [updater(toolCallSteps[0])];
-        };
-
         if (toolCallName && toolCallArgs) {
           try {
             const args = JSON.parse(toolCallArgs);
@@ -1209,8 +1216,80 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             const snapshot = getAppSnapshot();
             const fileNames = snapshot.files.map((file) => file.name);
             const toolStepId = `fallback-tool-${Date.now()}`;
+            let currentToolStepId = toolStepId;
 
-            toolCallSteps = [
+            const syncToolSteps = (nextSteps: ToolStepRecord[], previousSteps?: ToolStepRecord[]) => {
+              toolCallSteps = nextSteps;
+              updateLastAssistantMessage((message) => ({
+                ...message,
+                toolSteps: nextSteps,
+                taskSnapshots: appendTaskSnapshots(
+                  message.taskSnapshots,
+                  buildTaskSnapshotEvents(
+                    {
+                      toolSteps: nextSteps,
+                    },
+                    {
+                      toolSteps: previousSteps ?? message.toolSteps,
+                    },
+                  ),
+                ),
+              }));
+              toolCallSnapshots.push(
+                ...buildTaskSnapshotEvents(
+                  {
+                    toolSteps: nextSteps,
+                  },
+                  {
+                    toolSteps: previousSteps,
+                    text: aiText,
+                  },
+                ),
+              );
+            };
+
+            const patchToolStep = (stepId: string, updater: (step: ToolStepRecord) => ToolStepRecord) => {
+              if (!toolCallSteps?.length) return;
+              const previousSteps = toolCallSteps;
+              const nextSteps = previousSteps.map((step) => (step.id === stepId ? updater(step) : step));
+              syncToolSteps(nextSteps, previousSteps);
+            };
+
+            const appendToolStep = (step: ToolStepRecord) => {
+              const previousSteps = toolCallSteps ?? [];
+              const nextSteps = [...previousSteps, step];
+              syncToolSteps(nextSteps, previousSteps);
+            };
+
+            const registerApprovalDraft = async (approvalDraft: AgentApprovalDraft) => {
+              const previousApprovals = [...toolCallApprovals];
+              const approval = await createApprovalRequest(approvalDraft, currentSessionId);
+              toolCallApprovals.push(approval);
+              updateLastAssistantMessage((message) => {
+                const nextApprovals = [...(message.approvalRequests || []), approval];
+                const updated = {
+                  ...message,
+                  approvalRequests: nextApprovals,
+                  taskSnapshots: appendTaskSnapshots(
+                    message.taskSnapshots,
+                    buildTaskSnapshotEvents(
+                      { approvalRequests: nextApprovals },
+                      { approvalRequests: message.approvalRequests },
+                    ),
+                  ),
+                };
+                void saveSession(currentSessionId, currentSessionTitle, [...newMessages, updated]);
+                return updated;
+              });
+              toolCallSnapshots.push(
+                ...buildTaskSnapshotEvents(
+                  { approvalRequests: [approval] },
+                  { approvalRequests: previousApprovals, text: aiText },
+                ),
+              );
+            };
+
+            syncToolSteps([
               {
                 id: toolStepId,
                 toolName: toolCallName as LocalToolName,
@@ -1218,39 +1297,38 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
                 input: JSON.stringify(args, null, 2),
                 status: 'running',
               },
-            ];
-            updateLastAssistantMessage((message) => ({
-              ...message,
-              toolSteps: toolCallSteps,
-              taskSnapshots: appendTaskSnapshots(
-                message.taskSnapshots,
-                buildTaskSnapshotEvents(
-                  {
-                    toolSteps: toolCallSteps,
-                  },
-                  {
-                    toolSteps: message.toolSteps,
-                  },
-                ),
-              ),
-            }));
-            toolCallSnapshots.push(
-              ...buildTaskSnapshotEvents(
-                {
-                  toolSteps: toolCallSteps,
-                },
-                { text: aiText },
-              ),
-            );
+            ]);
 
             if (toolCallName === 'read_current_editor_state') {
               const result = await executeTool(toolCallName as LocalToolName, args);
               actionResultMsg = result.output;
-              updateFallbackToolStep((step) => ({
+              patchToolStep(toolStepId, (step) => ({
                 ...step,
                 output: result.output,
                 status: result.status,
               }));
+              if (result.status === 'complete' && shouldContinueIntoContentTransform(userText)) {
+                const followUpArgs = { instruction: userText };
+                const followUpStepId = `fallback-tool-${Date.now()}-transform`;
+                currentToolStepId = followUpStepId;
+                appendToolStep({
+                  id: followUpStepId,
+                  toolName: 'transform_editor_content',
+                  summary: 'transform_editor_content',
+                  input: JSON.stringify(followUpArgs, null, 2),
+                  status: 'running',
+                });
+                const followUpResult = await executeTool('transform_editor_content', followUpArgs);
+                actionResultMsg = followUpResult.output;
+                patchToolStep(followUpStepId, (step) => ({
+                  ...step,
+                  output: followUpResult.output,
+                  status: followUpResult.status,
+                }));
+                if (followUpResult.approvalDraft) {
+                  await registerApprovalDraft(followUpResult.approvalDraft);
+                }
+              }
             } else if (toolCallName === 'open_local_file' && appContext?.onOpenFile) {
               const resolved = resolveFileEntry(snapshot.files, String(args.fileName || ''));
               actionResultMsg = resolved.entry ? `已为您打开文件：${resolved.entry.name}，并载入到创作区` : resolved.error || '未找到文件。';
@@ -1292,31 +1370,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               const result = await executeTool(toolCallName as LocalToolName, args);
               actionResultMsg = result.output;
               if (result.approvalDraft) {
-                const previousApprovals = [...toolCallApprovals];
-                const approval = await createApprovalRequest(result.approvalDraft, currentSessionId);
-                toolCallApprovals.push(approval);
-                updateLastAssistantMessage((message) => {
-                  const nextApprovals = [...(message.approvalRequests || []), approval];
-                  const updated = {
-                    ...message,
-                    approvalRequests: nextApprovals,
-                    taskSnapshots: appendTaskSnapshots(
-                      message.taskSnapshots,
-                      buildTaskSnapshotEvents(
-                        { approvalRequests: nextApprovals },
-                        { approvalRequests: message.approvalRequests },
-                      ),
-                    ),
-                  };
-                  void saveSession(currentSessionId, currentSessionTitle, [...newMessages, updated]);
-                  return updated;
-                });
-                toolCallSnapshots.push(
-                  ...buildTaskSnapshotEvents(
-                    { approvalRequests: [approval] },
-                    { approvalRequests: previousApprovals, text: aiText },
-                  ),
-                );
+                await registerApprovalDraft(result.approvalDraft);
               }
             } else if (toolCallName === 'select_publish_platforms' && appContext?.onSelectPlatforms) {
               const currentSelected = getAppSnapshot().selectedPlatforms || [];
@@ -1338,7 +1392,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 
             if (actionResultMsg) {
               latestToolOutput = actionResultMsg;
-              updateFallbackToolStep((step) => ({
+              patchToolStep(currentToolStepId, (step) => ({
                 ...step,
                 output: actionResultMsg,
                 status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
