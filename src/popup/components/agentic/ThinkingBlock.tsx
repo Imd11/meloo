@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { LockIcon } from './icons';
+import { useI18n } from '../../i18n';
 
 interface ThinkingBlockProps {
   content: string;
@@ -40,6 +41,7 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   defaultExpanded = false,
   renderMarkdown,
 }) => {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -78,7 +80,7 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
           }}
         >
           <LockIcon />
-          <span>思考过程已隐藏</span>
+          <span>{t('ai.thinking.redacted')}</span>
           {signature ? <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11, opacity: 0.7 }}>({signature.slice(0, 12)}...)</span> : null}
         </div>
       </div>
@@ -89,14 +91,14 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   const getHeadingText = () => {
     if (isStreaming) {
       if (hasDuration && displayDuration > 0) {
-        return `思考中 · ${displayDuration}s`;
+        return t('ai.thinking.activeWithDuration', { duration: displayDuration });
       }
-      return '思考中';
+      return t('ai.thinking.active');
     }
     if (hasDuration && displayDuration > 0) {
-      return `思考 · ${displayDuration}s`;
+      return t('ai.thinking.idleWithDuration', { duration: displayDuration });
     }
-    return '思考';
+    return t('ai.thinking.idle');
   };
 
   const headingText = getHeadingText();
@@ -167,11 +169,11 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
               color: 'var(--c-fg-muted)',
               opacity: 0.7,
               marginBottom: 4,
-              textTransform: 'uppercase',
+              textTransform: 'none',
               fontStyle: 'normal',
             }}
           >
-            Thought
+            {t('ai.thinking.sectionLabel')}
           </div>
 
           {/* Content */}
