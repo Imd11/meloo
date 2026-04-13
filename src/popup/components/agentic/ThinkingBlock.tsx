@@ -157,25 +157,9 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
         )}
       </div>
 
-      {/* Expanded Content - 对齐 DeepTutor TraceSection 风格 */}
+      {/* Expanded Content */}
       {expanded && (
         <div style={{ marginTop: 8 }}>
-          {/* "Thought" Label */}
-          <div
-            style={{
-              fontSize: 10,
-              fontWeight: 600,
-              letterSpacing: '0.04em',
-              color: 'var(--c-fg-muted)',
-              opacity: 0.7,
-              marginBottom: 4,
-              textTransform: 'none',
-              fontStyle: 'normal',
-            }}
-          >
-            {t('ai.thinking.sectionLabel')}
-          </div>
-
           {/* Content */}
           <div
             style={{
