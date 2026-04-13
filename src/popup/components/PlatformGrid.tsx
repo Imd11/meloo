@@ -174,6 +174,7 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
 }) => {
   const { t } = useI18n();
   const platforms = usePlatforms();
+  const [isConnectedSelectionActive, setIsConnectedSelectionActive] = useState(false);
 
   const toggle = (id: string) =>
     onChange(selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]);
@@ -182,6 +183,12 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
     .filter((p) => loginStatuses.get(p.id) === 'connected').map((p) => p.id);
   const allSelected = platforms.length > 0 && platforms.every((p) => selected.includes(p.id));
   const hasSelectedConnected = connectedIds.some((id) => selected.includes(id));
+
+  React.useEffect(() => {
+    if (isConnectedSelectionActive && !hasSelectedConnected) {
+      setIsConnectedSelectionActive(false);
+    }
+  }, [hasSelectedConnected, isConnectedSelectionActive]);
 
   /** Open platform login page in a new tab */
   const openLogin = (e: React.MouseEvent, publishUrl: string) => {
@@ -212,15 +219,17 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
         <div style={{ display: 'flex', gap: 12 }}>
           <button
             onClick={() => {
-              if (hasSelectedConnected) {
+              if (isConnectedSelectionActive) {
                 onChange(selected.filter((id) => !connectedIds.includes(id)));
+                setIsConnectedSelectionActive(false);
                 return;
               }
-              onChange(Array.from(new Set([...selected, ...connectedIds])));
+              onChange(connectedIds);
+              setIsConnectedSelectionActive(true);
             }}
             style={{ fontSize: 12, color: 'var(--c-accent-fg)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
-            {hasSelectedConnected ? t('action.clearSelection') : t('action.selectConnected')}
+            {isConnectedSelectionActive ? t('action.clearSelection') : t('action.selectConnected')}
           </button>
           <button
             onClick={() => onChange(allSelected ? [] : platforms.map((p) => p.id))}
