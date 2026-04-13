@@ -575,16 +575,17 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                     style={{
                       width: '100%',
                       padding: 0,
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--c-fg)',
-                      fontSize: 16,
-                      fontWeight: 600,
-                      outline: 'none',
-                      opacity: reviewReadOnly ? 0.92 : 1,
-                    }}
-                  />
-                </div>
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--c-fg)',
+                    fontSize: 16,
+                    fontWeight: 600,
+                    outline: 'none',
+                    opacity: reviewReadOnly ? 0.92 : 1,
+                    cursor: reviewReadOnly ? 'not-allowed' : 'text',
+                  }}
+                />
+              </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {showFileNameLabel && (
@@ -611,16 +612,17 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                     style={{
                       width: '100%',
                       padding: 0,
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--c-fg)',
-                      fontSize: 18,
-                      fontWeight: 600,
-                      outline: 'none',
-                      opacity: reviewReadOnly ? 0.92 : 1,
-                    }}
-                  />
-                </div>
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--c-fg)',
+                    fontSize: 18,
+                    fontWeight: 600,
+                    outline: 'none',
+                    opacity: reviewReadOnly ? 0.92 : 1,
+                    cursor: reviewReadOnly ? 'not-allowed' : 'text',
+                  }}
+                />
+              </div>
               )}
             </div>
             {statusLabel && (
@@ -699,6 +701,42 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                 {t('editor.pendingChanges', { count: pendingChanges })}
               </span>
             )}
+          </div>
+
+          <div
+            style={{
+              flexBasis: '100%',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 10,
+              padding: '10px 12px',
+              borderRadius: 10,
+              border: '1px solid color-mix(in srgb, var(--c-border) 78%, transparent)',
+              background: 'color-mix(in srgb, var(--c-link) 7%, var(--c-canvas))',
+            }}
+          >
+            <div
+              style={{
+                width: 18,
+                height: 18,
+                flexShrink: 0,
+                color: 'var(--c-link)',
+                marginTop: 1,
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="5" y="11" width="14" height="9" rx="2" />
+                <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+              </svg>
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)' }}>
+                {t('editor.reviewLockedTitle')}
+              </div>
+              <div style={{ marginTop: 3, fontSize: 12, lineHeight: 1.6, color: 'var(--c-fg-muted)' }}>
+                {t('editor.reviewLockedDesc')}
+              </div>
+            </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
