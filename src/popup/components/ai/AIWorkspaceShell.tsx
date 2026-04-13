@@ -418,6 +418,9 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
                 isStreaming={isStreaming}
                 copiedId={copiedId}
                 appliedId={appliedId}
+                onSuggestionClick={(suggestion) => {
+                  void sendMessage(suggestion);
+                }}
                 onRetryMessage={retryMessage}
                 onCopyMessage={copyMessage}
                 onApplyMessage={applyMessage}

@@ -10,6 +10,7 @@ import type { ChatMessage } from '../../lib/chatDB';
 import type { AgentApprovalRequest } from '../../lib/agentRuntime';
 import { AIUserMessage } from './AIUserMessage';
 import { AIAssistantMessage } from './AIAssistantMessage';
+import { AIEmptyState } from './AIEmptyState';
 
 interface AIConversationViewProps {
   messages: ChatMessage[];
@@ -24,6 +25,7 @@ interface AIConversationViewProps {
     approval: AgentApprovalRequest,
     status: 'accepted' | 'rejected'
   ) => Promise<void>;
+  onSuggestionClick?: (suggestion: string) => void;
   renderMarkdown: (content: string) => { __html: string };
   containerRef?: React.MutableRefObject<HTMLDivElement | null>;
 }
@@ -41,6 +43,7 @@ export const AIConversationView: React.FC<AIConversationViewProps> = ({
   onCopyMessage,
   onApplyMessage,
   onResolveApproval,
+  onSuggestionClick,
   renderMarkdown,
   containerRef,
 }) => {
@@ -220,7 +223,9 @@ export const AIConversationView: React.FC<AIConversationViewProps> = ({
           scrollBehavior: 'smooth',
         }}
       >
-        {messages.map((message, index) => {
+        {messages.length === 0 ? (
+          <AIEmptyState onSuggestionClick={onSuggestionClick} />
+        ) : messages.map((message, index) => {
           const isUser = message.role === 'user';
           const isLastAssistant = index === messages.length - 1;
           const isStreamingThis = !isUser && isLastAssistant && isStreaming;

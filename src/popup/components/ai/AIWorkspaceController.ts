@@ -667,9 +667,7 @@ const readDeepSeekStream = async (
 };
 
 export function useAIWorkspaceController(appContext: AppContextData | undefined) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: 'ai', text: '你好，我是你的内容灵感助手。有什么我可以帮忙的吗？' },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [currentSessionId, setCurrentSessionId] = useState<string>(generateUUID());
@@ -1605,7 +1603,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 
   const createNewSession = useCallback(() => {
     const nextId = generateUUID();
-    const nextMessages: ChatMessage[] = [{ role: 'ai', text: '你好，我是你的内容灵感助手。有什么我可以帮忙的吗？' }];
+    const nextMessages: ChatMessage[] = [];
     setCurrentSessionId(nextId);
     setCurrentSessionTitle('新对话');
     setMessages(nextMessages);
