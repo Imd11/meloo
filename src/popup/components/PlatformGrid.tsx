@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { PlatformTargetOption, PlatformTargetSelection, UserProfile } from '@/shared/types';
 import type { LoginStatus } from '../hooks/usePlatformLoginStatus';
 import { usePlatforms } from '../hooks/usePlatforms';
@@ -184,11 +184,17 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
   const allSelected = platforms.length > 0 && platforms.every((p) => selected.includes(p.id));
   const hasSelectedConnected = connectedIds.some((id) => selected.includes(id));
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (isConnectedSelectionActive && !hasSelectedConnected) {
       setIsConnectedSelectionActive(false);
     }
   }, [hasSelectedConnected, isConnectedSelectionActive]);
+
+  useEffect(() => {
+    if (allSelected && isConnectedSelectionActive) {
+      setIsConnectedSelectionActive(false);
+    }
+  }, [allSelected, isConnectedSelectionActive]);
 
   /** Open platform login page in a new tab */
   const openLogin = (e: React.MouseEvent, publishUrl: string) => {
@@ -232,7 +238,10 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
             {isConnectedSelectionActive ? t('action.clearSelection') : t('action.selectConnected')}
           </button>
           <button
-            onClick={() => onChange(allSelected ? [] : platforms.map((p) => p.id))}
+            onClick={() => {
+              setIsConnectedSelectionActive(false);
+              onChange(allSelected ? [] : platforms.map((p) => p.id));
+            }}
             style={{ fontSize: 12, color: 'var(--c-link)', background: 'none', border: 'none', cursor: 'pointer' }}
           >
             {allSelected ? t('action.deselectAll') : t('action.selectAll')}
