@@ -150,6 +150,7 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
   const [renameValue, setRenameValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const itemRef = useRef<HTMLDivElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const fileName = entry.baseName;
   const displayName = fileName;
@@ -160,6 +161,31 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
       renameInputRef.current.select();
     }
   }, [isRenaming]);
+
+  useEffect(() => {
+    if (!menuOpen && !confirmDelete) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!itemRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+        setConfirmDelete(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        setConfirmDelete(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [confirmDelete, menuOpen]);
 
   const startRename = () => {
     setMenuOpen(false);
@@ -228,6 +254,7 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
 
   return (
     <div
+      ref={itemRef}
       onClick={onOpen}
       className="ft-item-row"
       data-selected={isActive ? 'true' : 'false'}
