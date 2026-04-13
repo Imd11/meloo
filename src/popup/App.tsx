@@ -352,6 +352,29 @@ const getPlatformJobContentType = (platformId: string): ContentType => {
   return 'article';
 };
 
+const buildImportedDraftBaseName = (rawTitle: string) => {
+  const cleaned = rawTitle
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+
+  return cleaned || 'Imported article';
+};
+
+const buildUniqueImportedFileName = (baseName: string, existingNames: string[]) => {
+  const existing = new Set(existingNames.map((name) => name.toLowerCase()));
+  let candidate = `${baseName}.md`;
+  let suffix = 2;
+
+  while (existing.has(candidate.toLowerCase())) {
+    candidate = `${baseName} ${suffix}.md`;
+    suffix += 1;
+  }
+
+  return candidate;
+};
+
 export const App: React.FC = () => {
   const { locale, setLocale, t } = useI18n();
   const [title, setTitle] = useState('');
@@ -383,8 +406,8 @@ export const App: React.FC = () => {
     dirHandle, files, folders, activeFile, currentFile, fileSyncState, permState,
     isLoading: fileTreeLoading, error: fileTreeError,
     bindDirectory, unbindDirectory, requestPermission,
-    openFile, notifyDocumentChange,
-    createFile, createFolder, deleteFile, renameFile,
+    openFile, notifyDocumentChange, startNewDraft,
+    createFile, createMarkdownDocument, createFolder, deleteFile, renameFile,
   } = useFileTree({
     onExternalChange: (newContent, fileTitle) => {
       setContent(newContent);
@@ -951,8 +974,30 @@ export const App: React.FC = () => {
           </div>
 
           <ArticleImporter
-            onClear={() => { setTitle(''); setContent(''); }}
-            onImport={(importedTitle, importedContent) => {
+            onImport={async (importedTitle, importedContent) => {
+              const nextDocument = {
+                title: importedTitle,
+                content: importedContent,
+              };
+
+              if (dirHandle && permState === 'granted') {
+                const baseName = buildImportedDraftBaseName(importedTitle);
+                const fileName = buildUniqueImportedFileName(
+                  baseName,
+                  filesRef.current.map((file) => file.name),
+                );
+                const entry = await createMarkdownDocument(
+                  fileName,
+                  nextDocument,
+                  { title: titleRef.current, content: contentRef.current },
+                );
+
+                if (entry) {
+                  return;
+                }
+              }
+
+              await startNewDraft({ title: titleRef.current, content: contentRef.current });
               setTitle(importedTitle);
               setContent(importedContent);
             }}

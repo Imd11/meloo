@@ -3,8 +3,7 @@ import { fetchArticle, articleToMarkdown } from '@/utils/extractor';
 import { useI18n } from '../i18n';
 
 interface ArticleImporterProps {
-  onImport: (title: string, content: string) => void;
-  onClear: () => void;
+  onImport: (title: string, content: string) => Promise<void> | void;
 }
 
 type Status = 'idle' | 'loading' | 'success' | 'error';
@@ -30,7 +29,7 @@ const CheckIcon = () => (
   </svg>
 );
 
-export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onClear }) => {
+export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) => {
   const { t } = useI18n();
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<Status>('idle');
@@ -44,12 +43,11 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, onCl
 
     setStatus('loading');
     setErrorMsg('');
-    onClear();
 
     try {
       const article = await fetchArticle(trimmed);
       const markdown = articleToMarkdown(article);
-      onImport(article.title, markdown);
+      await onImport(article.title, markdown);
       setStatus('success');
       // Reset after short delay so user sees the ✓
       setTimeout(() => {

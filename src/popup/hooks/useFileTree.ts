@@ -420,6 +420,17 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     [flushPendingWrite]
   );
 
+  const startNewDraft = useCallback(async (currentDocument?: { title: string; content: string }) => {
+    if (currentDocument && activeFileRef.current) {
+      pendingDocument.current = currentDocument;
+      await flushPendingWrite();
+    }
+
+    setActiveFile(null);
+    setCurrentFile(null);
+    setFileSyncState('idle');
+  }, [flushPendingWrite]);
+
   const notifyDocumentChange = useCallback((document: { title: string; content: string }) => {
     pendingDocument.current = document;
     if (writeTimerRef.current) clearTimeout(writeTimerRef.current);
@@ -490,6 +501,63 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       }
     },
     []
+  );
+
+  const createMarkdownDocument = useCallback(
+    async (
+      name: string,
+      document: { title: string; content: string },
+      currentDocument?: { title: string; content: string },
+      parentPath = '',
+    ) => {
+      const dir = dirHandleRef.current;
+      if (!dir) return null;
+
+      if (currentDocument && activeFileRef.current) {
+        pendingDocument.current = currentDocument;
+        await flushPendingWrite();
+      }
+
+      const safeName = ensureFileExtension(name, 'md');
+      try {
+        const parentDir = parentPath
+          ? await getDirectoryHandleByPath(dir, parentPath, { create: true })
+          : dir;
+        const fileHandle = await parentDir.getFileHandle(safeName, { create: true });
+        const rawContent = serializeDocument(document.title, document.content, safeName);
+        const writable = await fileHandle.createWritable();
+        await writable.write(rawContent);
+        await writable.close();
+        const file = await fileHandle.getFile();
+        const parsed = parseDocument(rawContent, safeName);
+        const entry: FileEntry = {
+          name: parentPath ? `${parentPath}/${safeName}` : safeName,
+          baseName: safeName,
+          parentPath,
+          fileType: 'md',
+          handle: fileHandle,
+          lastModified: file.lastModified,
+          parsedTitle: parsed.title,
+          frontmatter: parsed.frontmatter,
+        };
+
+        setFiles((prev) =>
+          prev
+            .filter((fileEntry) => fileEntry.name !== entry.name)
+            .concat(entry)
+            .sort((a, b) => a.name.localeCompare(b.name))
+        );
+        setActiveFile(entry);
+        setCurrentFile(entry);
+        setFileSyncState('saved');
+        onExternalChangeRef.current?.(parsed.body, parsed.title);
+        return entry;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '创建文件失败');
+        return null;
+      }
+    },
+    [flushPendingWrite]
   );
 
   const createFolder = useCallback(
@@ -610,7 +678,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     requestPermission,
     openFile,
     notifyDocumentChange,
+    startNewDraft,
     createFile,
+    createMarkdownDocument,
     createFolder,
     deleteFile,
     renameFile,
