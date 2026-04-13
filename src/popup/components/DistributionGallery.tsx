@@ -44,6 +44,28 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
   const [selectedPlatformId, setSelectedPlatformId] = useState<string | null>(null);
   const selectedSet = useMemo(() => new Set(selectedPlatformIds), [selectedPlatformIds]);
 
+  const applySurfaceHover = (button: HTMLButtonElement) => {
+    button.style.background = 'var(--c-surface)';
+    button.style.borderColor = 'var(--c-fg-muted)';
+    button.style.color = 'var(--c-fg)';
+  };
+
+  const resetSurfaceHover = (button: HTMLButtonElement) => {
+    button.style.background = 'var(--c-elevated)';
+    button.style.borderColor = 'var(--c-border)';
+    button.style.color = 'var(--c-fg-muted)';
+  };
+
+  const applyPrimaryHover = (button: HTMLButtonElement) => {
+    button.style.opacity = '0.92';
+    button.style.transform = 'translateY(-1px)';
+  };
+
+  const resetPrimaryHover = (button: HTMLButtonElement) => {
+    button.style.opacity = '1';
+    button.style.transform = 'translateY(0)';
+  };
+
   // 按优先级排序平台
   const sortedPlatformIds = useMemo(() => {
     const ids = Array.from(variants.keys()).filter((id) => selectedSet.has(id));
@@ -272,18 +294,21 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
           <div>
             <button
               onClick={onClose}
-              style={{
-                padding: '10px 20px',
-                borderRadius: 8,
-                fontSize: 13,
-                border: '1px solid var(--c-border)',
-                background: 'var(--c-elevated)',
-                color: 'var(--c-fg-muted)',
-                cursor: 'pointer',
-              }}
-            >
-              返回编辑
-            </button>
+            style={{
+              padding: '10px 20px',
+              borderRadius: 8,
+              fontSize: 13,
+              border: '1px solid var(--c-border)',
+              background: 'var(--c-elevated)',
+              color: 'var(--c-fg-muted)',
+              cursor: 'pointer',
+              transition: 'background .12s, border-color .12s, color .12s',
+            }}
+            onMouseEnter={(event) => applySurfaceHover(event.currentTarget)}
+            onMouseLeave={(event) => resetSurfaceHover(event.currentTarget)}
+          >
+            返回编辑
+          </button>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -304,7 +329,13 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
                 background: canConfirm ? 'var(--c-fg)' : 'var(--c-elevated)',
                 color: canConfirm ? 'var(--c-surface)' : 'var(--c-fg-subtle)',
                 cursor: canConfirm ? 'pointer' : 'not-allowed',
+                transition: 'opacity .12s, transform .12s',
               }}
+              onMouseEnter={(event) => {
+                if (!canConfirm) return;
+                applyPrimaryHover(event.currentTarget);
+              }}
+              onMouseLeave={(event) => resetPrimaryHover(event.currentTarget)}
             >
               确认分发
             </button>

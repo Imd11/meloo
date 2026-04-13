@@ -20,6 +20,17 @@ export const AISessionSidebar: React.FC<AISessionSidebarProps> = ({
   width = '100%',
 }) => {
   const { t } = useI18n();
+
+  const applySessionHover = (button: HTMLButtonElement) => {
+    button.style.background = 'var(--c-elevated)';
+    button.style.borderColor = 'var(--c-border)';
+  };
+
+  const resetSessionHover = (button: HTMLButtonElement, active: boolean) => {
+    button.style.background = active ? 'var(--c-elevated)' : 'transparent';
+    button.style.borderColor = active ? 'var(--c-border)' : 'transparent';
+  };
+
   return (
     <div
       data-ai-scroll-container="history"
@@ -58,7 +69,10 @@ export const AISessionSidebar: React.FC<AISessionSidebarProps> = ({
               borderColor: session.id === currentSessionId ? 'var(--c-border)' : 'transparent',
               borderRadius: 8,
               cursor: 'pointer',
+              transition: 'background .1s, border-color .1s',
             }}
+            onMouseEnter={(event) => applySessionHover(event.currentTarget)}
+            onMouseLeave={(event) => resetSessionHover(event.currentTarget, session.id === currentSessionId)}
           >
             <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-fg)', marginBottom: 4 }}>
               {session.title || t('ai.newChat')}

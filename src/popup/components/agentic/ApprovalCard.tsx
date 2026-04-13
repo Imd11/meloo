@@ -28,6 +28,26 @@ const STATUS_META = {
 
 export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, onReject }) => {
   const { t } = useI18n();
+  const applySurfaceHover = (button: HTMLButtonElement) => {
+    button.style.background = 'var(--c-elevated)';
+    button.style.borderColor = 'color-mix(in srgb, var(--c-fg-muted) 32%, var(--c-border))';
+  };
+
+  const resetSurfaceHover = (button: HTMLButtonElement, background: string) => {
+    button.style.background = background;
+    button.style.borderColor = 'color-mix(in srgb, var(--c-border) 74%, transparent)';
+  };
+
+  const applyPrimaryHover = (button: HTMLButtonElement) => {
+    button.style.opacity = '0.92';
+    button.style.transform = 'translateY(-1px)';
+  };
+
+  const resetPrimaryHover = (button: HTMLButtonElement) => {
+    button.style.opacity = '1';
+    button.style.transform = 'translateY(0)';
+  };
+
   const statusMeta = {
     ...STATUS_META[approval.status],
     label:
@@ -71,6 +91,15 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
             fontSize: 12.5,
             fontWeight: 600,
             whiteSpace: 'nowrap',
+            transition: 'opacity .12s, transform .12s, background .12s, border-color .12s',
+          }}
+          onMouseEnter={(event) => {
+            if (approval.status !== 'pending') return;
+            applyPrimaryHover(event.currentTarget);
+          }}
+          onMouseLeave={(event) => {
+            if (approval.status !== 'pending') return;
+            resetPrimaryHover(event.currentTarget);
           }}
         >
           {approval.status === 'accepted' ? t('ai.approval.insertedToEditor') : t('ai.approval.insertToEditor')}
@@ -155,6 +184,15 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
             cursor: approval.status === 'pending' ? 'pointer' : 'default',
             fontSize: 12.5,
             fontWeight: 600,
+            transition: 'opacity .12s, transform .12s',
+          }}
+          onMouseEnter={(event) => {
+            if (approval.status !== 'pending') return;
+            applyPrimaryHover(event.currentTarget);
+          }}
+          onMouseLeave={(event) => {
+            if (approval.status !== 'pending') return;
+            resetPrimaryHover(event.currentTarget);
           }}
         >
           {primaryActionLabel}
@@ -173,6 +211,15 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
             cursor: approval.status === 'pending' ? 'pointer' : 'default',
             fontSize: 12.5,
             fontWeight: 600,
+            transition: 'background .12s, border-color .12s',
+          }}
+          onMouseEnter={(event) => {
+            if (approval.status !== 'pending') return;
+            applySurfaceHover(event.currentTarget);
+          }}
+          onMouseLeave={(event) => {
+            if (approval.status !== 'pending') return;
+            resetSurfaceHover(event.currentTarget, 'var(--c-canvas)');
           }}
         >
           {t('editor.reject')}

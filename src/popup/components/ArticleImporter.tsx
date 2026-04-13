@@ -65,6 +65,17 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) =>
     }
   };
 
+  const applyImportHover = (button: HTMLButtonElement) => {
+    if (!canImport || status === 'loading') return;
+    button.style.opacity = '0.92';
+    button.style.transform = 'translateY(-1px)';
+  };
+
+  const resetImportHover = (button: HTMLButtonElement) => {
+    button.style.opacity = status === 'success' || canImport ? '1' : '0.7';
+    button.style.transform = 'translateY(0)';
+  };
+
   return (
     <div style={{
       background: 'var(--c-panel)',
@@ -144,7 +155,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) =>
             cursor: canImport ? 'pointer' : 'not-allowed',
             flexShrink: 0,
             whiteSpace: 'nowrap',
-            transition: 'opacity .15s, background .15s',
+            transition: 'opacity .15s, background .15s, transform .15s',
             ...(status === 'success'
               ? { background: 'var(--c-accent)', color: '#fff', opacity: 1 }
               : canImport
@@ -152,6 +163,8 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) =>
                 : { background: 'var(--c-elevated)', color: 'var(--c-fg-subtle)', opacity: 0.7 }
             ),
           }}
+          onMouseEnter={(event) => applyImportHover(event.currentTarget)}
+          onMouseLeave={(event) => resetImportHover(event.currentTarget)}
         >
           {status === 'loading' && <SpinnerIcon />}
           {status === 'success' && <CheckIcon />}

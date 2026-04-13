@@ -35,6 +35,28 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
   const [draftTags, setDraftTags] = useState(variant.tags.join(', '));
   const [draftCta, setDraftCta] = useState(variant.cta ?? '');
 
+  const applySurfaceHover = (button: HTMLButtonElement, background = 'var(--c-elevated)', borderColor = 'var(--c-fg-muted)', color = 'var(--c-fg)') => {
+    button.style.background = background;
+    button.style.borderColor = borderColor;
+    button.style.color = color;
+  };
+
+  const resetSurfaceHover = (button: HTMLButtonElement, background = 'var(--c-surface)', borderColor = 'var(--c-border)', color = 'var(--c-fg)') => {
+    button.style.background = background;
+    button.style.borderColor = borderColor;
+    button.style.color = color;
+  };
+
+  const applyPrimaryHover = (button: HTMLButtonElement) => {
+    button.style.opacity = '0.92';
+    button.style.transform = 'translateY(-1px)';
+  };
+
+  const resetPrimaryHover = (button: HTMLButtonElement) => {
+    button.style.opacity = '1';
+    button.style.transform = 'translateY(0)';
+  };
+
   useEffect(() => {
     setIsEditing(false);
     setDraftTitle(variant.title ?? '');
@@ -323,7 +345,13 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
               color: 'var(--c-fg)',
               cursor: isSkipped ? 'not-allowed' : 'pointer',
               opacity: isSkipped ? 0.5 : 1,
+              transition: 'background .12s, border-color .12s, color .12s',
             }}
+            onMouseEnter={(event) => {
+              if (isSkipped) return;
+              applySurfaceHover(event.currentTarget);
+            }}
+            onMouseLeave={(event) => resetSurfaceHover(event.currentTarget)}
           >
             重新生成
           </button>
@@ -341,7 +369,10 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 background: 'var(--c-surface)',
                 color: 'var(--c-fg)',
                 cursor: 'pointer',
+                transition: 'background .12s, border-color .12s, color .12s',
               }}
+              onMouseEnter={(event) => applySurfaceHover(event.currentTarget)}
+              onMouseLeave={(event) => resetSurfaceHover(event.currentTarget)}
             >
               取消跳过
             </button>
@@ -358,7 +389,10 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 background: 'var(--c-surface)',
                 color: 'var(--c-fg-muted)',
                 cursor: 'pointer',
+                transition: 'background .12s, border-color .12s, color .12s',
               }}
+              onMouseEnter={(event) => applySurfaceHover(event.currentTarget, 'var(--c-elevated)', 'var(--c-fg-muted)', 'var(--c-fg)')}
+              onMouseLeave={(event) => resetSurfaceHover(event.currentTarget, 'var(--c-surface)', 'var(--c-border)', 'var(--c-fg-muted)')}
             >
               跳过此平台
             </button>
@@ -379,7 +413,10 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 background: '#ede9fe',
                 color: '#8b5cf6',
                 cursor: 'pointer',
+                transition: 'opacity .12s, transform .12s',
               }}
+              onMouseEnter={(event) => applyPrimaryHover(event.currentTarget)}
+              onMouseLeave={(event) => resetPrimaryHover(event.currentTarget)}
             >
               解锁版本
             </button>
@@ -398,7 +435,13 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 color: 'var(--c-fg)',
                 cursor: isSkipped ? 'not-allowed' : 'pointer',
                 opacity: isSkipped ? 0.5 : 1,
+                transition: 'background .12s, border-color .12s, color .12s',
               }}
+              onMouseEnter={(event) => {
+                if (isSkipped) return;
+                applySurfaceHover(event.currentTarget);
+              }}
+              onMouseLeave={(event) => resetSurfaceHover(event.currentTarget)}
             >
               锁定版本
             </button>
@@ -418,7 +461,13 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 color: 'var(--c-surface)',
                 cursor: isSkipped ? 'not-allowed' : 'pointer',
                 opacity: isSkipped ? 0.5 : 1,
+                transition: 'opacity .12s, transform .12s',
               }}
+              onMouseEnter={(event) => {
+                if (isSkipped) return;
+                applyPrimaryHover(event.currentTarget);
+              }}
+              onMouseLeave={(event) => resetPrimaryHover(event.currentTarget)}
             >
               保存修改
             </button>
@@ -437,7 +486,13 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 color: 'var(--c-surface)',
                 cursor: isSkipped ? 'not-allowed' : 'pointer',
                 opacity: isSkipped ? 0.5 : 1,
+                transition: 'opacity .12s, transform .12s',
               }}
+              onMouseEnter={(event) => {
+                if (isSkipped) return;
+                applyPrimaryHover(event.currentTarget);
+              }}
+              onMouseLeave={(event) => resetPrimaryHover(event.currentTarget)}
             >
               编辑此版本
             </button>
@@ -464,7 +519,10 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
               background: 'var(--c-surface)',
               color: 'var(--c-fg-muted)',
               cursor: 'pointer',
+              transition: 'background .12s, border-color .12s, color .12s',
             }}
+            onMouseEnter={(event) => applySurfaceHover(event.currentTarget, 'var(--c-elevated)', 'var(--c-fg-muted)', 'var(--c-fg)')}
+            onMouseLeave={(event) => resetSurfaceHover(event.currentTarget, 'var(--c-surface)', 'var(--c-border)', 'var(--c-fg-muted)')}
           >
             取消编辑
           </button>
