@@ -12,6 +12,7 @@ import type { AIWorkspaceState, AIWorkspaceActions } from './AIWorkspaceControll
 import { AISessionSidebar } from './AISessionSidebar';
 import { AIConversationView } from './AIConversationView';
 import { AIComposer } from './AIComposer';
+import { useI18n } from '../../i18n';
 
 interface AIWorkspaceShellProps {
   state: AIWorkspaceState;
@@ -26,6 +27,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
   renderMarkdown,
   appContext,
 }) => {
+  const { t } = useI18n();
   const CHAT_CLOSE_DURATION_MS = 220;
   const {
     messages,
@@ -335,7 +337,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
                   onClick={createNewSession}
-                  title="新建对话"
+                  title={t('ai.newChat')}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -350,7 +352,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
                 </button>
                 <button
                   onClick={toggleHistory}
-                  title="历史对话"
+                  title={t('ai.history.title')}
                   style={{
                     background: isHistoryOpen ? 'var(--c-elevated)' : 'none',
                     border: 'none',
@@ -397,7 +399,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
                   display: 'flex',
                   padding: 4,
                 }}
-                title="关闭"
+                title={t('ai.close')}
               >
                 <CloseIcon />
               </button>
@@ -469,6 +471,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
 
         <LauncherButton
           isDragging={isDraggingLauncher}
+          title={t('ai.openWorkspace')}
         />
       </div>
     </div>
@@ -477,7 +480,8 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
 
 const LauncherButton: React.FC<{
   isDragging: boolean;
-}> = ({ isDragging }) => {
+  title: string;
+}> = ({ isDragging, title }) => {
   const [isHovered, setIsHovered] = React.useState(false);
 
   return (
@@ -498,7 +502,7 @@ const LauncherButton: React.FC<{
         transition: 'all 0.2s ease',
         transform: isHovered && !isDragging ? 'scale(1.05)' : 'scale(1)',
       }}
-      title="打开 AI 工作区"
+      title={title}
       type="button"
     >
       <svg

@@ -1,18 +1,20 @@
 import React from 'react';
+import { useI18n } from '../../i18n';
 
 interface AIEmptyStateProps {
   onSuggestionClick?: (suggestion: string) => void;
 }
 
-const DEFAULT_SUGGESTIONS = [
-  { label: '润色当前内容', icon: '✍️' },
-  { label: '续写当前内容', icon: '↗' },
-  { label: '生成新内容', icon: '+' },
-];
-
 export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
   onSuggestionClick,
 }) => {
+  const { t } = useI18n();
+  const suggestions = [
+    { label: t('ai.empty.suggestion.polish'), icon: '✍️' },
+    { label: t('ai.empty.suggestion.continue'), icon: '↗' },
+    { label: t('ai.empty.suggestion.generate'), icon: '+' },
+  ];
+
   return (
     <div
       style={{
@@ -35,7 +37,7 @@ export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
           lineHeight: 1.3,
         }}
       >
-        今天想让 AI 帮你做什么？
+        {t('ai.empty.title')}
       </h1>
 
       <p
@@ -47,7 +49,7 @@ export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
           maxWidth: 300,
         }}
       >
-        从一个动作开始，或者直接在下面输入你的问题
+        {t('ai.empty.subtitle')}
       </p>
 
       <div
@@ -61,7 +63,7 @@ export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
           alignItems: 'stretch',
         }}
       >
-        {DEFAULT_SUGGESTIONS.map(({ label, icon }) => (
+        {suggestions.map(({ label, icon }) => (
           <button
             key={label}
             onClick={() => onSuggestionClick?.(label)}

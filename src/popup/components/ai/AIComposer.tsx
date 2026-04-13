@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useI18n } from '../../i18n';
 
 interface AIComposerProps {
   isStreaming: boolean;
@@ -11,11 +12,6 @@ interface AIComposerProps {
   autoFocusToken?: string | number;
 }
 
-const MODEL_OPTIONS = [
-  { id: 'chat', label: '聊天' },
-  { id: 'reasoner', label: '推理' },
-] as const;
-
 export const AIComposer: React.FC<AIComposerProps> = ({
   isStreaming,
   onSendMessage,
@@ -26,6 +22,7 @@ export const AIComposer: React.FC<AIComposerProps> = ({
   messagesContainerRef,
   autoFocusToken,
 }) => {
+  const { t } = useI18n();
   const [inputValue, setInputValue] = useState('');
   const [isAddHovered, setIsAddHovered] = useState(false);
   const [isModelHovered, setIsModelHovered] = useState(false);
@@ -33,6 +30,10 @@ export const AIComposer: React.FC<AIComposerProps> = ({
   const [isSendHovered, setIsSendHovered] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
+  const modelOptions = [
+    { id: 'chat', label: t('ai.model.chat') },
+    { id: 'reasoner', label: t('ai.model.reasoner') },
+  ] as const;
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -141,7 +142,7 @@ export const AIComposer: React.FC<AIComposerProps> = ({
               }
             }
           }}
-          placeholder={isStreaming ? '正在回复，可继续输入，暂不可发送...' : '询问艺术或者寻找灵感...'}
+          placeholder={isStreaming ? t('ai.composer.placeholderStreaming') : t('ai.composer.placeholderIdle')}
           style={{
             width: '100%',
             minHeight: 30,
@@ -162,7 +163,7 @@ export const AIComposer: React.FC<AIComposerProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <button
               type="button"
-              title="添加附件"
+              title={t('ai.composer.addAttachment')}
               onMouseEnter={() => setIsAddHovered(true)}
               onMouseLeave={() => setIsAddHovered(false)}
               style={{
@@ -205,7 +206,7 @@ export const AIComposer: React.FC<AIComposerProps> = ({
                   border: 'none',
                 }}
               >
-                <span>{MODEL_OPTIONS.find((option) => option.id === selectedModelMode)?.label ?? '聊天'}</span>
+                <span>{modelOptions.find((option) => option.id === selectedModelMode)?.label ?? t('ai.model.chat')}</span>
                 <ChevronDownIcon />
               </button>
 
@@ -227,7 +228,7 @@ export const AIComposer: React.FC<AIComposerProps> = ({
                     zIndex: 20,
                   }}
                 >
-                  {MODEL_OPTIONS.map((option) => {
+                  {modelOptions.map((option) => {
                     const isSelected = option.id === selectedModelMode;
                     return (
                       <button
@@ -267,7 +268,7 @@ export const AIComposer: React.FC<AIComposerProps> = ({
             <button
               type="button"
               onClick={onStopGeneration}
-              title="停止生成"
+              title={t('ai.composer.stopGeneration')}
               style={{
                 width: 32,
                 height: 32,

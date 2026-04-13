@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { allPlatformConfigs } from '@/platforms/configs';
+import { useI18n } from '../../i18n';
 import type { ContentType } from '@/shared/types';
 import { agentDB } from '../../lib/agentDB';
 import {
@@ -667,11 +668,12 @@ const readDeepSeekStream = async (
 };
 
 export function useAIWorkspaceController(appContext: AppContextData | undefined) {
+  const { t } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [currentSessionId, setCurrentSessionId] = useState<string>(generateUUID());
-  const [currentSessionTitle, setCurrentSessionTitle] = useState<string>('新对话');
+  const [currentSessionTitle, setCurrentSessionTitle] = useState<string>(() => t('ai.newChat'));
   const [historySessions, setHistorySessions] = useState<ChatSession[]>([]);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -1605,11 +1607,11 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     const nextId = generateUUID();
     const nextMessages: ChatMessage[] = [];
     setCurrentSessionId(nextId);
-    setCurrentSessionTitle('新对话');
+    setCurrentSessionTitle(t('ai.newChat'));
     setMessages(nextMessages);
     messagesRef.current = nextMessages;
     setIsHistoryOpen(false);
-  }, []);
+  }, [t]);
 
   const switchSession = useCallback((session: ChatSession) => {
     setCurrentSessionId(session.id);

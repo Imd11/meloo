@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useI18n } from '../../i18n';
 import {
   BotIcon,
   CheckCircleIcon,
@@ -64,8 +65,26 @@ const safeParseConfig = (input: string, toolName: string) => {
 };
 
 export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, status }) => {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const config = getToolConfig(toolName);
+  const localizedLabel = {
+    search_web: t('ai.toolLabel.webSearch'),
+    read_current_editor_state: t('ai.toolLabel.readFile'),
+    open_local_file: t('ai.toolLabel.openFile'),
+    create_local_file: t('ai.toolLabel.writeFile'),
+    rename_local_file: t('ai.toolLabel.writeFile'),
+    delete_local_file: t('ai.toolLabel.writeFile'),
+    transform_editor_content: t('ai.toolLabel.subAgentTask'),
+    apply_editor_content: t('ai.toolLabel.writeFile'),
+    switch_content_tab: t('ai.toolLabel.toolExecution'),
+    select_publish_platforms: t('ai.toolLabel.toolExecution'),
+    toggle_auto_publish: t('ai.toolLabel.toolExecution'),
+    trigger_sync: t('ai.toolLabel.toolExecution'),
+    open_terminal: t('ai.toolLabel.executePython'),
+    write_todo: t('ai.toolLabel.toolExecution'),
+    default: t('ai.toolLabel.toolExecution'),
+  }[toolName] || t('ai.toolLabel.toolExecution');
   const displayInput = useMemo(() => safeParseConfig(input, toolName), [input, toolName]);
   const displayStatus = status;
   const isAiComplete = displayStatus === 'complete' || displayStatus === 'waiting_approval';
@@ -120,11 +139,11 @@ export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, sta
         >
           {toolName === 'search_web' ? (
             <>
-              <span style={{ color: '#71717A', fontWeight: 400 }}>正在搜索</span>
+              <span style={{ color: '#71717A', fontWeight: 400 }}>{t('ai.toolLabel.searching')}</span>
               <span style={{ color: '#27272A' }}>{displayInput}</span>
             </>
           ) : (
-            displayInput
+            displayInput || localizedLabel
           )}
         </span>
 

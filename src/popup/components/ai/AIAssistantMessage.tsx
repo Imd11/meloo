@@ -14,6 +14,7 @@ import type { ChatMessage } from '../../lib/chatDB';
 import type { AgentApprovalRequest } from '../../lib/agentRuntime';
 import { ThinkingBlock } from '../agentic/ThinkingBlock';
 import { ApprovalCard } from '../agentic/ApprovalCard';
+import { useI18n } from '../../i18n';
 
 interface AIAssistantMessageProps {
   message: ChatMessage;
@@ -42,6 +43,7 @@ export const AIAssistantMessage: React.FC<AIAssistantMessageProps> = ({
   renderMarkdown,
   thinkingStartTime,
 }) => {
+  const { t } = useI18n();
   const markdownHtml = message.text ? renderMarkdown(message.text) : { __html: '' };
 
   return (
@@ -121,7 +123,7 @@ export const AIAssistantMessage: React.FC<AIAssistantMessageProps> = ({
               marginBottom: 4,
             }}
           >
-            任务执行
+            {t('ai.toolExecution')}
           </div>
           {message.toolSteps.map((step, idx) => (
             <div
@@ -144,7 +146,7 @@ export const AIAssistantMessage: React.FC<AIAssistantMessageProps> = ({
                     animation: 'pulse 1.5s infinite',
                   }}
                 >
-                  执行中...
+                  {t('ai.toolRunning')}
                 </span>
               )}
             </div>
@@ -165,20 +167,20 @@ export const AIAssistantMessage: React.FC<AIAssistantMessageProps> = ({
           <div style={{ display: 'flex', gap: 8 }}>
             <ActionButton
               icon={<CopyIcon />}
-              label={isCopied ? '已复制' : '复制'}
+              label={isCopied ? t('ai.copied') : t('ai.copy')}
               onClick={onCopy}
               active={isCopied}
             />
             <ActionButton
               icon={<RetryIcon />}
-              label="重试"
+              label={t('ai.retry')}
               onClick={onRetry}
             />
           </div>
 
           {/* Token 用量显示 - 右下角 */}
           {message.usage && (
-            <CostFooter tokens={message.usage.total_tokens} />
+            <CostFooter tokens={message.usage.total_tokens} label={t('ai.tokens')} />
           )}
         </div>
       )}
@@ -285,7 +287,8 @@ const StatusIcon: React.FC<{ status: string }> = ({ status }) => {
 // Cost Footer - Token 用量显示
 const CostFooter: React.FC<{
   tokens: number;
-}> = ({ tokens }) => {
+  label: string;
+}> = ({ tokens, label }) => {
   const formatTokens = (n: number) => {
     if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
     return String(n);
@@ -304,7 +307,7 @@ const CostFooter: React.FC<{
       }}
     >
       <CoinsIcon size={10} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-      <span>{formatTokens(tokens)} tokens</span>
+      <span>{formatTokens(tokens)} {label}</span>
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { ChatSession } from '../../lib/chatDB';
+import { useI18n } from '../../i18n';
 
 interface AISessionSidebarProps {
   sessions: ChatSession[];
@@ -18,6 +19,7 @@ export const AISessionSidebar: React.FC<AISessionSidebarProps> = ({
   onNewChat: _onNewChat,
   width = '100%',
 }) => {
+  const { t } = useI18n();
   return (
     <div
       data-ai-scroll-container="history"
@@ -35,11 +37,11 @@ export const AISessionSidebar: React.FC<AISessionSidebarProps> = ({
       className="minimal-scrollbar"
     >
       <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-fg-muted)', padding: '4px 8px' }}>
-        对话历史
+        {t('ai.history.title')}
       </div>
 
       {sessions.length === 0 ? (
-        <div style={{ textAlign: 'center', color: 'var(--c-fg-subtle)', padding: 20 }}>暂无历史记录</div>
+        <div style={{ textAlign: 'center', color: 'var(--c-fg-subtle)', padding: 20 }}>{t('ai.history.empty')}</div>
       ) : (
         sessions.map((session) => (
           <button
@@ -59,7 +61,7 @@ export const AISessionSidebar: React.FC<AISessionSidebarProps> = ({
             }}
           >
             <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-fg)', marginBottom: 4 }}>
-              {session.title || '新对话'}
+              {session.title || t('ai.newChat')}
             </span>
             <span style={{ fontSize: 11, color: 'var(--c-fg-muted)' }}>
               {new Date(session.updatedAt).toLocaleString()}

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AgentApprovalRequest } from '../../lib/agentRuntime';
+import { useI18n } from '../../i18n';
 
 interface ApprovalCardProps {
   approval: AgentApprovalRequest;
@@ -26,11 +27,20 @@ const STATUS_META = {
 } as const;
 
 export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, onReject }) => {
-  const statusMeta = STATUS_META[approval.status];
+  const { t } = useI18n();
+  const statusMeta = {
+    ...STATUS_META[approval.status],
+    label:
+      approval.status === 'pending'
+        ? t('ai.approval.pending')
+        : approval.status === 'accepted'
+          ? t('ai.approval.accepted')
+          : t('ai.approval.rejected'),
+  };
   const isInsertAtCursor = approval.payload.applyMode === 'insert_at_cursor';
   const titleChanged = typeof approval.payload.title === 'string' && approval.payload.title.trim().length > 0;
   const contentLength = approval.payload.content?.length ?? 0;
-  const primaryActionLabel = approval.kind === 'content_apply' && approval.status === 'pending' ? '审阅修改' : '接受';
+  const primaryActionLabel = approval.kind === 'content_apply' && approval.status === 'pending' ? t('ai.approval.reviewChanges') : t('editor.accept');
 
   if (isInsertAtCursor) {
     return (
@@ -63,7 +73,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
             whiteSpace: 'nowrap',
           }}
         >
-          {approval.status === 'accepted' ? '已填入编辑区' : '填入编辑区'}
+          {approval.status === 'accepted' ? t('ai.approval.insertedToEditor') : t('ai.approval.insertToEditor')}
         </button>
       </div>
     );
@@ -112,7 +122,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
               background: 'color-mix(in srgb, var(--c-canvas) 88%, transparent)',
             }}
           >
-            含标题修改
+            {t('editor.titleChanged')}
           </span>
         )}
         {contentLength > 0 && (
@@ -125,7 +135,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
               background: 'color-mix(in srgb, var(--c-canvas) 88%, transparent)',
             }}
           >
-            正文 {contentLength} 字
+            {t('ai.approval.contentLength', { count: contentLength })}
           </span>
         )}
       </div>
@@ -165,7 +175,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onAccept, 
             fontWeight: 600,
           }}
         >
-          拒绝
+          {t('editor.reject')}
         </button>
       </div>
     </div>
