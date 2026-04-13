@@ -54,10 +54,11 @@ export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
         style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
-          maxWidth: 320,
+          gap: 6,
+          maxWidth: 360,
           width: '100%',
-          marginTop: 26,
+          marginTop: 28,
+          alignItems: 'stretch',
         }}
       >
         {DEFAULT_SUGGESTIONS.map(({ label, icon }) => (
@@ -65,36 +66,33 @@ export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
             key={label}
             onClick={() => onSuggestionClick?.(label)}
             style={{
-              padding: '14px 16px',
-              borderRadius: 14,
-              border: '1px solid var(--c-border)',
-              background: 'color-mix(in srgb, var(--c-canvas) 94%, transparent)',
+              padding: '12px 14px',
+              borderRadius: 12,
+              border: 'none',
+              background: 'transparent',
               color: 'var(--c-fg)',
-              fontSize: 14,
+              fontSize: 15,
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
-              transition: 'border-color 0.15s, background 0.15s, transform 0.1s',
+              gap: 12,
+              transition: 'background 0.15s, color 0.15s',
               textAlign: 'left',
               width: '100%',
+              fontWeight: 500,
             }}
             onMouseEnter={(e) => {
-              (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--c-fg-muted)';
-              (e.currentTarget as HTMLButtonElement).style.background = 'var(--c-elevated)';
-              (e.currentTarget as HTMLButtonElement).style.transform = 'translateY(-1px)';
+              (e.currentTarget as HTMLButtonElement).style.background = 'color-mix(in srgb, var(--c-fg) 6%, transparent)';
             }}
             onMouseLeave={(e) => {
-              (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--c-border)';
-              (e.currentTarget as HTMLButtonElement).style.background = 'var(--c-surface)';
-              (e.currentTarget as HTMLButtonElement).style.transform = 'translateY(0)';
+              (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
             }}
           >
             <span
               style={{
-                width: 20,
+                width: 22,
                 textAlign: 'center',
-                fontSize: 17,
+                fontSize: 18,
                 color: 'var(--c-fg-muted)',
                 flexShrink: 0,
               }}
