@@ -8,22 +8,13 @@ import {
   chatDB,
   type ChatSession,
   type ChatMessage,
-  type TodoItem,
   type ToolStepRecord,
   type TaskSnapshot,
 } from '../../lib/chatDB';
-import type {
-  AgentApprovalDraft,
-  AgentApprovalRequest,
-  AgentTask,
-  AgentTaskStatus,
-  AgentTaskStep,
-} from '../../lib/agentRuntime';
-import { runMascotAgentGraph } from '../../lib/mascotGraph';
+import type { AgentApprovalDraft, AgentApprovalRequest, AgentTaskStatus } from '../../lib/agentRuntime';
 import { appendTaskSnapshots, buildTaskSnapshotEvents } from '../../lib/taskSnapshots';
 
 export type LocalToolName =
-  | 'write_todo'
   | 'read_current_editor_state'
   | 'switch_content_tab'
   | 'open_local_file'
@@ -37,31 +28,10 @@ export type LocalToolName =
   | 'toggle_auto_publish'
   | 'trigger_sync';
 
-interface PlannedAgentStep {
-  id: string;
-  title: string;
-  toolName: LocalToolName;
-  args: Record<string, any>;
-}
-
-interface AgentPlan {
-  mode: 'direct_answer' | 'plan_and_act';
-  reply: string;
-  thinkingSummary?: string;
-  steps: PlannedAgentStep[];
-}
-
-interface AgentContinuation {
-  done: boolean;
-  reply?: string;
-  nextStep?: PlannedAgentStep;
-}
-
 interface LocalToolResult {
   output: string;
   status: ToolStepRecord['status'];
   approvalDraft?: AgentApprovalDraft;
-  todos?: TodoItem[];
 }
 
 export interface AppContextData {
@@ -166,22 +136,6 @@ const calculateCost = (promptTokens: number, completionTokens: number): number =
 const TAVILY_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TAVILY_API_KEY || '';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const ALLOWED_TOOL_NAMES = new Set<LocalToolName>([
-  'write_todo',
-  'read_current_editor_state',
-  'switch_content_tab',
-  'open_local_file',
-  'create_local_file',
-  'rename_local_file',
-  'delete_local_file',
-  'search_web',
-  'transform_editor_content',
-  'apply_editor_content',
-  'select_publish_platforms',
-  'toggle_auto_publish',
-  'trigger_sync',
-]);
-
 const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
   post: '动态',
   article: '文章',
@@ -247,36 +201,6 @@ const resolveFileEntry = (files: any[], requestedName: string): { entry?: any; e
   return { error: `未找到文件：${ensureMdExtension(stripWrappingQuotes(requestedName)) || requestedName}` };
 };
 
-const normalizeAgentPlan = (raw: any): AgentPlan | null => {
-  if (!raw || typeof raw !== 'object') return null;
-  const mode = raw.mode === 'plan_and_act' ? 'plan_and_act' : raw.mode === 'direct_answer' ? 'direct_answer' : null;
-  if (!mode) return null;
-
-  const rawSteps: any[] = Array.isArray(raw.steps) ? raw.steps : [];
-  const steps: PlannedAgentStep[] = rawSteps
-    .filter(
-      (step) =>
-        step &&
-        typeof step === 'object' &&
-        typeof step.toolName === 'string' &&
-        ALLOWED_TOOL_NAMES.has(step.toolName as LocalToolName) &&
-        step.toolName !== 'write_todo',
-    )
-    .map((step, idx) => ({
-      id: typeof step.id === 'string' && step.id ? step.id : `step-${idx + 1}`,
-      title: typeof step.title === 'string' && step.title.trim() ? step.title.trim() : `步骤 ${idx + 1}`,
-      toolName: step.toolName as LocalToolName,
-      args: step.args && typeof step.args === 'object' ? step.args : {},
-    }));
-
-  return {
-    mode,
-    reply: typeof raw.reply === 'string' ? raw.reply.trim() : '',
-    thinkingSummary: typeof raw.thinkingSummary === 'string' ? raw.thinkingSummary.trim() : undefined,
-    steps,
-  };
-};
-
 const shouldForceToolIntent = (userText: string) => {
   const text = userText.trim().toLowerCase();
   if (!text) return false;
@@ -313,45 +237,6 @@ const buildTransformInstruction = (args: Record<string, any>) => {
   return '';
 };
 
-const shouldKeepRewriteInline = (userText: string) => {
-  const normalized = userText.trim();
-  if (!normalized) return false;
-
-  const asksRewrite =
-    /(改写|润色|优化|修改|重写|翻译|续写|总结)/.test(normalized) &&
-    /(正文|文章|内容|标题|编辑器|文稿|文本)/.test(normalized);
-  const explicitlyWantsNewFile = /(新建.*文件|创建.*文件|另存为|保存到新文件|存成新文件)/.test(normalized);
-
-  return asksRewrite && !explicitlyWantsNewFile;
-};
-
-const alignPlanWithInlineRewrite = (userText: string, plan: AgentPlan): AgentPlan => {
-  if (plan.mode !== 'plan_and_act' || !shouldKeepRewriteInline(userText)) return plan;
-
-  return {
-    ...plan,
-    steps: plan.steps
-      .filter((step) => step.toolName !== 'create_local_file')
-      .map((step) => {
-        if (step.toolName !== 'transform_editor_content') return step;
-        const nextInstruction =
-          buildTransformInstruction(step.args) ||
-          '直接将当前正文改写成更专业的中文，并返回完整改写结果。不要输出建议列表、说明或分析。';
-        return {
-          ...step,
-          title: step.title
-            .replace(/生成改写内容和建议/g, '生成改写结果')
-            .replace(/创建新文件存储改写建议/g, '生成改写结果')
-            .replace(/修改建议/g, '改写结果'),
-          args: {
-            ...step.args,
-            instruction: `${nextInstruction} 请直接返回完整改写后的标题和正文，用于逐句审阅；不要输出“修改建议：”列表。`,
-          },
-        };
-      }),
-  };
-};
-
 const normalizeContentType = (value: string): ContentType | null => {
   const normalized = value.trim().toLowerCase();
   if (!normalized) return null;
@@ -359,32 +244,6 @@ const normalizeContentType = (value: string): ContentType | null => {
   if (normalized === 'article' || normalized === '文章') return 'article';
   if (normalized === 'podcast' || normalized === '播客') return 'podcast';
   return null;
-};
-
-const buildTaskStepsFromPlan = (steps: PlannedAgentStep[]): AgentTaskStep[] =>
-  steps.map((step) => ({
-    id: step.id,
-    title: step.title,
-    toolName: step.toolName,
-    args: step.args,
-    status: 'pending',
-  }));
-
-const buildTodosFromTasksArg = (tasksArg: unknown): TodoItem[] => {
-  if (!Array.isArray(tasksArg)) return [];
-  return tasksArg
-    .map<TodoItem | null>((item) => {
-      if (typeof item === 'string') {
-        const title = item.trim();
-        return title ? { id: generateUUID(), title, status: 'pending' } : null;
-      }
-      if (item && typeof item === 'object' && typeof (item as { title?: unknown }).title === 'string') {
-        const title = (item as { title: string }).title.trim();
-        return title ? { id: generateUUID(), title, status: 'pending' } : null;
-      }
-      return null;
-    })
-    .filter((todo): todo is TodoItem => todo !== null);
 };
 
 const summarizeApprovalDraft = (draft: AgentApprovalDraft) => {
@@ -407,33 +266,6 @@ const formatSearchResults = (results: Array<Record<string, any>>) =>
     .join('\n\n');
 
 const buildToolDefinitions = () => [
-  {
-    type: 'function',
-    function: {
-      name: 'write_todo',
-      description: '把当前任务拆成待办列表并写入 agent 任务视图。适用于用户明确要求先规划任务、列出 todo、分步执行。',
-      parameters: {
-        type: 'object',
-        properties: {
-          tasks: {
-            type: 'array',
-            items: {
-              anyOf: [
-                { type: 'string' },
-                {
-                  type: 'object',
-                  properties: { title: { type: 'string', description: '任务标题' } },
-                  required: ['title'],
-                },
-              ],
-            },
-            description: '要写入的任务数组',
-          },
-        },
-        required: ['tasks'],
-      },
-    },
-  },
   {
     type: 'function',
     function: {
@@ -911,29 +743,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     };
   }, [appContext]);
 
-  const createTaskRecord = useCallback(
-    async (threadId: string, goal: string, steps: PlannedAgentStep[], summary?: string): Promise<AgentTask> => {
-      const now = Date.now();
-      const task: AgentTask = {
-        id: generateUUID(),
-        threadId,
-        goal,
-        status: 'running',
-        steps: buildTaskStepsFromPlan(steps),
-        summary,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await agentDB.tasks.put(task);
-      return task;
-    },
-    [],
-  );
-
-  const persistTask = useCallback(async (task: AgentTask) => {
-    await agentDB.tasks.put({ ...task, updatedAt: Date.now() });
-  }, []);
-
   const updateTaskStatus = useCallback(async (taskId: string, status: AgentTaskStatus) => {
     const task = await agentDB.tasks.get(taskId);
     if (!task) return;
@@ -1049,16 +858,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             appContext.onDeleteFile?.(resolved.entry.name);
             await wait(300);
             return { output: `已删除 ${resolved.entry.name}`, status: 'complete' };
-          }
-          case 'write_todo': {
-            const todos = buildTodosFromTasksArg(args.tasks);
-            if (!todos.length) return { output: '没有可写入的任务。', status: 'error' };
-            const tasks = todos.map((todo, idx) => `${idx + 1}. ${todo.title}`);
-            return {
-              output: `已写入 ${tasks.length} 个任务：\n${tasks.join('\n')}`,
-              status: 'complete',
-              todos,
-            };
           }
           case 'read_current_editor_state': {
             const body = snapshot.content.trim();
@@ -1232,108 +1031,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     [appContext, getAppSnapshot],
   );
 
-  const buildAgentContinuation = useCallback(
-    async (userText: string, executedSteps: Array<{ title: string; output: string; status: string }>): Promise<AgentContinuation | null> => {
-      const snapshot = getAppSnapshot();
-      const response = await fetchExternalStreamResponse(
-        MODEL_API_URL,
-        {
-          method: 'POST',
-          headers: MODEL_API_HEADERS,
-          body: JSON.stringify({
-            model: 'deepseek-reasoner',
-            stream: true,
-            response_format: { type: 'json_object' },
-            messages: [
-              {
-                role: 'system',
-                content:
-                  '你是一个浏览器插件里的本地任务继续规划器。请根据当前执行结果，判断任务是否已完成。\n\n严格输出 JSON：\n- done: boolean\n- reply: 给用户看的简短中文总结\n- nextStep: 若 done=false 且还需要继续执行，则提供一个下一步对象，包含 id/title/toolName/args\n\n可用工具只有：\n- write_todo\n- read_current_editor_state\n- switch_content_tab\n- open_local_file\n- create_local_file\n- rename_local_file\n- delete_local_file\n- search_web\n- transform_editor_content\n- apply_editor_content\n- select_publish_platforms\n- toggle_auto_publish\n- trigger_sync\n\n如果任务已经完成，就返回 done=true，不要再造步骤。\n如果还差最后一小步，就只返回一个 nextStep。不要一次返回多步。\n额外规则：\n1. open_local_file 已经会把文件内容载入编辑器，所以“恢复文件内容”“把文件内容放到创作区”在 open_local_file 成功后通常就已经完成。\n2. apply_editor_content 只在你手里已经有明确 title/content 时才能使用；不要为了“保存一下”或“恢复一下”返回一个空的 apply_editor_content。\n3. 当前打开文件时，编辑器内容变更会自动写回本地文件；不要再额外造一个“保存文件”步骤。',
-              },
-              {
-                role: 'user',
-                content: `用户原始请求：${userText}\n\n当前状态：\n- 编辑模式：${CONTENT_TYPE_LABELS[snapshot.contentType] || snapshot.contentType}\n- 标题：${snapshot.title || '无'}\n- 内容摘要：${snapshot.content ? snapshot.content.slice(0, 120) + '...' : '无'}\n- 本地文件：${snapshot.files.map((f) => f.name).join(', ') || '无'}\n- 当前打开文件：${snapshot.activeFile?.name || '无'}\n- 已选平台：${snapshot.selectedPlatforms.join(', ') || '无'}\n- 自动发布：${snapshot.autoPublish ? '开启' : '关闭'}\n\n已执行步骤：\n${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} (${step.status})`).join('\n') || '无'}`,
-              },
-            ],
-            temperature: 0.2,
-          }),
-        },
-        requestSignalRef.current ?? undefined,
-      );
-
-      if (!response.ok) throw new Error(`Continuation API error: ${response.status}`);
-
-      const { content } = await readDeepSeekStream(response);
-      const raw = JSON.parse(content || '{}');
-      const nextStep =
-        raw?.nextStep &&
-        typeof raw.nextStep === 'object' &&
-        typeof raw.nextStep.toolName === 'string' &&
-        ALLOWED_TOOL_NAMES.has(raw.nextStep.toolName as LocalToolName)
-          ? {
-              id: typeof raw.nextStep.id === 'string' && raw.nextStep.id ? raw.nextStep.id : `step-${Date.now()}`,
-              title: typeof raw.nextStep.title === 'string' && raw.nextStep.title.trim() ? raw.nextStep.title.trim() : '补充步骤',
-              toolName: raw.nextStep.toolName as LocalToolName,
-              args: raw.nextStep.args && typeof raw.nextStep.args === 'object' ? raw.nextStep.args : {},
-            }
-          : undefined;
-
-      return {
-        done: Boolean(raw?.done),
-        reply: typeof raw?.reply === 'string' ? raw.reply.trim() : undefined,
-        nextStep,
-      };
-    },
-    [getAppSnapshot],
-  );
-
-  const buildAgentPlan = useCallback(
-    async (userText: string, platformNames: string, connectedPlatformNames: string): Promise<AgentPlan | null> => {
-      const snapshot = getAppSnapshot();
-      const plannerPrompt =
-        '你是一个浏览器插件里的本地任务规划器。你的职责是判断用户请求是否需要拆解为 todo 并调用本地工具。\n\n请严格输出 JSON 对象，字段如下：\n- mode: "direct_answer" 或 "plan_and_act"\n- reply: 给用户看的简短中文回复\n- thinkingSummary: 可选，一句话说明你对用户任务的理解，不要写执行结果或完成总结\n- steps: 仅在 mode 为 plan_and_act 时提供数组，每一项包含：\n  - id\n  - title\n  - toolName\n  - args\n\n可用工具只有这些：\n- read_current_editor_state\n- switch_content_tab\n- open_local_file\n- create_local_file\n- rename_local_file\n- delete_local_file\n- search_web\n- transform_editor_content\n- apply_editor_content\n- select_publish_platforms\n- toggle_auto_publish\n- trigger_sync\n\n规则：\n1. 如果只是普通问答或不需要动界面，返回 direct_answer。\n2. 如果需要动本地文件、编辑当前标题/正文、读取当前编辑器状态、切换 tab、勾选平台、切换自动发布、触发同步，就返回 plan_and_act。\n3. steps 按执行顺序给出，尽量简洁，最多 5 步。\n4. toolName 必须严格使用上面的技术名。\n5. 当 mode 为 plan_and_act 时，必须给出 thinkingSummary，先说明你的任务理解和规划依据。\n6. 返回的 steps 里不要包含 write_todo。任务规划本身是内部控制行为，不是用户可见执行步骤。\n7. 如果用户要求查看当前编辑器里的标题、正文、创作区文案，请优先使用 read_current_editor_state。\n8. 如果用户要求切换到“动态 / 文章 / 播客”tab，请使用 switch_content_tab。\n9. 如果用户要求联网搜索、网页检索、查询最新资料、web research，请优先使用 search_web。\n10. search_web 的 args 至少包含 query，可选 maxResults。\n11. 如果用户要求先规划任务再执行，直接返回真正的执行步骤，不要把“规划任务”本身作为一步返回。\n12. 如果用户明确指定了“某个本地文件”并要求翻译、润色、改写、续写、总结，优先直接使用 transform_editor_content，并把源文件名放进 sourceFileName；不要先 open_local_file 再变换，除非用户明确说“先打开看看”。\n13. open_local_file 会自动把该文件内容载入编辑器；如果用户说“恢复某文件内容”“把某文件放到创作区”，通常只需要 open_local_file，不要再补一个空的 apply_editor_content。\n14. apply_editor_content 只适用于你已经明确持有完整 title/content 文本的情况；不要用它来做翻译、润色、改写。\n15. 如果用户要求翻译、润色、改写、续写、总结当前编辑器内容或某个本地文件，请优先使用 transform_editor_content。若指定了 sourceFileName，就把源文件名写进 args.sourceFileName。\n16. transform_editor_content 的 args 优先使用 instruction 字段；不要只给 operation/targetLanguage，除非同时也给了 instruction。\n17. fileName 不能为空。open/rename/delete 必须引用当前文件列表里真实存在的文件。create_local_file 不能创建空名字文件。\n18. 如果用户要求“新建一个文件然后写入结果”，优先顺序应该是：先 create_local_file 创建并打开目标文件，再调用 transform_editor_content 并通过 sourceFileName 指向源文件，这样结果会写入新文件。\n19. 如果用户要求“新建一个文件然后写入结果”，且没有给出新文件名，优先用“原文件名-处理结果”这类可读名字，不要生成空文件名。\n20. 如果用户要求改写、润色、优化正文，即使提到“建议”或“修改建议”，也不要创建建议文件，不要产出建议清单，而是直接生成完整改写结果，用于在当前正文中逐句审阅。\n21. 不要输出任何 JSON 以外的内容。';
-
-      const response = await fetchExternalStreamResponse(
-        MODEL_API_URL,
-        {
-          method: 'POST',
-          headers: MODEL_API_HEADERS,
-          body: JSON.stringify({
-            model: 'deepseek-reasoner',
-            stream: true,
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: plannerPrompt },
-              {
-                role: 'user',
-                content: `用户请求：${userText}\n\n当前状态：\n- 编辑模式：${CONTENT_TYPE_LABELS[snapshot.contentType] || snapshot.contentType}\n- 标题：${snapshot.title || '无'}\n- 内容摘要：${snapshot.content ? snapshot.content.slice(0, 120) + '...' : '无'}\n- 本地文件：${snapshot.files.map((f) => f.name).join(', ') || '无'}\n- 当前打开文件：${snapshot.activeFile?.name || '无'}\n- 已选平台：${platformNames || '无'}\n- 已连接平台：${connectedPlatformNames || '无'}\n- 自动发布：${snapshot.autoPublish ? '开启' : '关闭'}`,
-              },
-            ],
-            temperature: 0.2,
-          }),
-        },
-        requestSignalRef.current ?? undefined,
-      );
-
-      if (!response.ok) throw new Error(`Planner API error: ${response.status}`);
-
-      let streamedReasoning = '';
-      const { content, reasoning } = await readDeepSeekStream(response, (delta) => {
-        if (!delta.reasoning) return;
-        streamedReasoning += delta.reasoning;
-        updateLastAssistantMessage((message) => ({ ...message, reasoning: streamedReasoning }));
-      });
-
-      const plan = normalizeAgentPlan(JSON.parse(content || '{}'));
-      if (!plan) return null;
-      if (plan.mode === 'plan_and_act' && !plan.thinkingSummary && reasoning.trim()) {
-        plan.thinkingSummary = reasoning.trim();
-      }
-      return alignPlanWithInlineRewrite(userText, plan);
-    },
-    [getAppSnapshot, updateLastAssistantMessage],
-  );
-
   const sendMessage = useCallback(
     async (content: string) => {
       const userText = content.trim();
@@ -1426,75 +1123,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           }
         } catch (err) {
           console.warn('Tool intent router failed, falling back to selected model.', err);
-        }
-
-        if (intent === 'TOOL' && appContext) {
-          try {
-            const selectedPlatformNames = getPlatformNames(appContext.selectedPlatforms);
-            const connectedPlatformNames = getPlatformNames(connectedPlatformIds);
-            let latestTaskSnapshot: TaskSnapshot = {};
-            const taskSnapshots: TaskSnapshot[] = [];
-
-            const runResult = await runMascotAgentGraph(
-              {
-                threadId: currentSessionId,
-                userText,
-                selectedPlatformNames,
-                connectedPlatformNames,
-              },
-              {
-                buildPlan: buildAgentPlan as any,
-                buildContinuation: buildAgentContinuation as any,
-                executeTool: (toolName, args) => executeTool(toolName as LocalToolName, args),
-                createTaskRecord: (threadId, goal, steps, summary) =>
-                  createTaskRecord(threadId, goal, steps as PlannedAgentStep[], summary),
-                persistTask,
-                createApprovalRequest,
-                onUpdate: async (update) => {
-                  const previousSnapshot = latestTaskSnapshot;
-                  latestTaskSnapshot = {
-                    ...latestTaskSnapshot,
-                    ...update,
-                  };
-                  const nextSnapshotEvents = buildTaskSnapshotEvents(latestTaskSnapshot, previousSnapshot);
-                  taskSnapshots.push(...nextSnapshotEvents);
-                  updateLastAssistantMessage((message) => ({
-                    ...message,
-                    ...update,
-                    taskSnapshots: appendTaskSnapshots(message.taskSnapshots, nextSnapshotEvents),
-                  }));
-                },
-              },
-            );
-
-            const assistantMessage: ChatMessage = {
-              role: 'ai',
-              agentTaskId: runResult.agentTaskId,
-              text: runResult.text || '',
-              todos: runResult.todos,
-              toolSteps: runResult.toolSteps,
-              approvalRequests: runResult.approvalRequests,
-              taskSnapshots,
-            };
-
-            let newTitle = currentSessionTitle;
-            const isFirstRound = newMessages.filter((message) => message.role === 'user').length === 1;
-            if (isFirstRound) {
-              const generatedTitle = await generateTitle(userText, assistantMessage.text || '本地任务处理');
-              if (generatedTitle) {
-                newTitle = generatedTitle;
-                setCurrentSessionTitle(newTitle);
-              }
-            }
-
-            const finalMessages = [...newMessages, assistantMessage];
-            messagesRef.current = finalMessages;
-            setMessages(finalMessages);
-            await saveSession(currentSessionId, newTitle, finalMessages);
-            return;
-          } catch (plannerError) {
-            console.warn('Agent planner failed, falling back to standard tool flow.', plannerError);
-          }
         }
 
         const requestPayload: any = {
@@ -1595,7 +1223,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         closeThinkingStage();
 
         const toolCallApprovals: AgentApprovalRequest[] = [];
-        let toolCallTodos: TodoItem[] | undefined;
         let toolCallSteps: ToolStepRecord[] | undefined;
         let latestToolOutput = '';
 
@@ -1612,69 +1239,44 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             const fileNames = snapshot.files.map((file) => file.name);
             const toolStepId = `fallback-tool-${Date.now()}`;
 
-            if (toolCallName !== 'write_todo') {
-              toolCallSteps = [
-                {
-                  id: toolStepId,
-                  parentTodoId: toolCallTodos?.[0]?.id,
-                  toolName: toolCallName as LocalToolName,
-                  summary: toolCallName,
-                  input: JSON.stringify(args, null, 2),
-                  status: 'running',
-                },
-              ];
-              updateLastAssistantMessage((message) => ({
-                ...message,
-                toolSteps: toolCallSteps,
-                taskSnapshots: appendTaskSnapshots(
-                  message.taskSnapshots,
-                  buildTaskSnapshotEvents(
-                    {
-                      toolSteps: toolCallSteps,
-                    },
-                    {
-                      toolSteps: message.toolSteps,
-                    },
-                  ),
-                ),
-              }));
-              toolCallSnapshots.push(
-                ...buildTaskSnapshotEvents(
+            toolCallSteps = [
+              {
+                id: toolStepId,
+                toolName: toolCallName as LocalToolName,
+                summary: toolCallName,
+                input: JSON.stringify(args, null, 2),
+                status: 'running',
+              },
+            ];
+            updateLastAssistantMessage((message) => ({
+              ...message,
+              toolSteps: toolCallSteps,
+              taskSnapshots: appendTaskSnapshots(
+                message.taskSnapshots,
+                buildTaskSnapshotEvents(
                   {
                     toolSteps: toolCallSteps,
                   },
-                  { text: aiText },
+                  {
+                    toolSteps: message.toolSteps,
+                  },
                 ),
-              );
-            }
+              ),
+            }));
+            toolCallSnapshots.push(
+              ...buildTaskSnapshotEvents(
+                {
+                  toolSteps: toolCallSteps,
+                },
+                { text: aiText },
+              ),
+            );
 
-            if (toolCallName === 'write_todo' || toolCallName === 'read_current_editor_state' || toolCallName === 'switch_content_tab') {
+            if (toolCallName === 'read_current_editor_state' || toolCallName === 'switch_content_tab') {
               const result = await executeTool(toolCallName as LocalToolName, args);
               actionResultMsg = result.output;
-              if (result.todos?.length) {
-                const previousTodos = toolCallTodos;
-                toolCallTodos = result.todos;
-                updateLastAssistantMessage((message) => ({
-                  ...message,
-                  todos: result.todos,
-                  taskSnapshots: appendTaskSnapshots(
-                    message.taskSnapshots,
-                    buildTaskSnapshotEvents(
-                      { todos: result.todos },
-                      { todos: previousTodos ?? message.todos },
-                    ),
-                  ),
-                }));
-                toolCallSnapshots.push(
-                  ...buildTaskSnapshotEvents(
-                    { todos: result.todos },
-                    { todos: previousTodos, text: aiText },
-                  ),
-                );
-              }
               updateFallbackToolStep((step) => ({
                 ...step,
-                parentTodoId: result.todos?.[0]?.id,
                 output: result.output,
                 status: result.status,
               }));
@@ -1770,9 +1372,10 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
                 output: actionResultMsg,
                 status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
               }));
+              const nextAssistantText = aiText || actionResultMsg;
               updateLastAssistantMessage((message) => ({
                 ...message,
-                text: aiText,
+                text: nextAssistantText,
                 toolSteps: toolCallSteps || message.toolSteps,
                 taskSnapshots: appendTaskSnapshots(
                   message.taskSnapshots,
@@ -1780,7 +1383,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
                     {
                       toolSteps: toolCallSteps || message.toolSteps,
                       approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
-                      text: aiText,
+                      text: nextAssistantText,
                     },
                     {
                       toolSteps: message.toolSteps,
@@ -1796,10 +1399,12 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           }
         }
 
+        const finalAssistantText = aiText || latestToolOutput;
+
         let newTitle = currentSessionTitle;
         const isFirstRound = newMessages.filter((message) => message.role === 'user').length === 1;
         if (isFirstRound) {
-          const generatedTitle = await generateTitle(userText, aiText || latestToolOutput || '本地任务处理');
+          const generatedTitle = await generateTitle(userText, finalAssistantText || '本地任务处理');
           if (generatedTitle) {
             newTitle = generatedTitle;
             setCurrentSessionTitle(newTitle);
@@ -1810,9 +1415,8 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           ...newMessages,
           {
             role: 'ai',
-            text: aiText,
+            text: finalAssistantText,
             reasoning: aiReasoning,
-            todos: toolCallTodos,
             toolSteps: toolCallSteps,
             approvalRequests: toolCallApprovals.length > 0 ? toolCallApprovals : undefined,
             taskSnapshots: toolCallSnapshots,
@@ -1844,17 +1448,13 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     },
     [
       appContext,
-      buildAgentContinuation,
-      buildAgentPlan,
       createApprovalRequest,
-      createTaskRecord,
       currentSessionId,
       currentSessionTitle,
       executeTool,
       generateTitle,
       getAppSnapshot,
       isLoading,
-      persistTask,
       saveSession,
       updateLastAssistantMessage,
     ],
