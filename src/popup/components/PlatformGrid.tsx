@@ -193,11 +193,11 @@ export const PlatformGrid: React.FC<PlatformGridProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {/* Header row */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 13, color: 'var(--c-fg-muted)' }}>
             {t('platform.selected')}{' '}
             <span style={{ color: 'var(--c-fg)', fontWeight: 600 }}>{selected.length}</span>
-            {' / '}{platforms.length}
+            /{platforms.length}
           </span>
           {connectedIds.length > 0 && (
             <span style={{
