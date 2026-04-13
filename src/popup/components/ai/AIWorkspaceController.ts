@@ -16,7 +16,6 @@ import { appendTaskSnapshots, buildTaskSnapshotEvents } from '../../lib/taskSnap
 
 export type LocalToolName =
   | 'read_current_editor_state'
-  | 'switch_content_tab'
   | 'open_local_file'
   | 'create_local_file'
   | 'rename_local_file'
@@ -210,10 +209,9 @@ const shouldForceToolIntent = (userText: string) => {
   const publishKeywords = /(同步|发布|平台|自动发布|勾选)/i.test(userText);
   const taskKeywords = /(todo|待办|任务规划|规划任务)/i.test(userText);
   const researchKeywords = /(搜索|检索|查一下|research|web|网页|联网|最新信息|资料)/i.test(userText);
-  const tabKeywords = /(切换|进入|跳到).*(动态|文章|播客|tab|标签页)|^(动态|文章|播客)(页面|tab|标签页)?$/i.test(userText);
   const editorStateKeywords = /(当前创作内容区域|当前内容区域|创作区|编辑器).*(内容|文案|正文|标题)|当前.*(文案|正文|标题|内容)是什么/i.test(userText);
 
-  return fileKeywords || transformKeywords || publishKeywords || taskKeywords || researchKeywords || tabKeywords || editorStateKeywords;
+  return fileKeywords || transformKeywords || publishKeywords || taskKeywords || researchKeywords || editorStateKeywords;
 };
 
 const buildTransformInstruction = (args: Record<string, any>) => {
@@ -235,15 +233,6 @@ const buildTransformInstruction = (args: Record<string, any>) => {
   if (operation === 'polish') return tone ? `按${tone}风格润色全文，保留完整结构。` : '润色全文，保留完整结构。';
   if (operation === 'summarize') return '总结全文，并输出整理后的完整内容。';
   return '';
-};
-
-const normalizeContentType = (value: string): ContentType | null => {
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) return null;
-  if (normalized === 'post' || normalized === '动态') return 'post';
-  if (normalized === 'article' || normalized === '文章') return 'article';
-  if (normalized === 'podcast' || normalized === '播客') return 'podcast';
-  return null;
 };
 
 const summarizeApprovalDraft = (draft: AgentApprovalDraft) => {
@@ -272,20 +261,6 @@ const buildToolDefinitions = () => [
       name: 'read_current_editor_state',
       description: '读取当前编辑器状态，包括当前 tab、标题、当前文件和正文内容。适用于用户询问当前创作区文案或当前正文是什么。',
       parameters: { type: 'object', properties: {} },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'switch_content_tab',
-      description: '切换创作内容 tab。仅支持“动态(post) / 文章(article) / 播客(podcast)”。',
-      parameters: {
-        type: 'object',
-        properties: {
-          contentType: { type: 'string', description: '目标 tab，可用 post/article/podcast 或 动态/文章/播客' },
-        },
-        required: ['contentType'],
-      },
     },
   },
   {
@@ -872,15 +847,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               status: 'complete',
             };
           }
-          case 'switch_content_tab': {
-            if (!appContext.onSetContentType) return { output: '当前页面未暴露 tab 切换能力。', status: 'error' };
-            const requested = typeof args.contentType === 'string' ? args.contentType : typeof args.tab === 'string' ? args.tab : '';
-            const nextType = normalizeContentType(requested);
-            if (!nextType) return { output: '无法识别目标 tab，请使用“动态 / 文章 / 播客”之一。', status: 'error' };
-            appContext.onSetContentType(nextType);
-            await wait(120);
-            return { output: `已切换到“${CONTENT_TYPE_LABELS[nextType]}”tab`, status: 'complete' };
-          }
           case 'search_web': {
             const query = typeof args.query === 'string' ? args.query.trim() : '';
             const maxResults = typeof args.maxResults === 'number' ? Math.max(1, Math.min(8, args.maxResults)) : 5;
@@ -1070,7 +1036,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 - 已选择发布平台：${getPlatformNames(appContext.selectedPlatforms) || '无'}
 - 已连接平台：${getPlatformNames(connectedPlatformIds) || '无'}
 
-如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，切换到“动态 / 文章 / 播客”tab，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。`
+如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。`
         : '你是一个智能内容助手。';
 
       let thinkingStartTime: number | undefined;
@@ -1089,7 +1055,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         let intent: 'TOOL' | 'REASON' | 'CHAT' = selectedModelMode === 'reasoner' ? 'REASON' : 'CHAT';
 
         const toolRouterPrompt = `请判断用户最后一条消息是否要求执行界面操作或本地工具动作。
-如果需要调用工具（如：打开文件、切换 tab、勾选平台、开启自动发布、开始同步/分发等），只回复 "TOOL"。
+如果需要调用工具（如：打开文件、勾选平台、开启自动发布、开始同步/分发等），只回复 "TOOL"。
 如果不需要调用工具，只回复 "NO_TOOL"。`;
 
         if (appContext && shouldForceToolIntent(userText)) {
@@ -1272,7 +1238,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               ),
             );
 
-            if (toolCallName === 'read_current_editor_state' || toolCallName === 'switch_content_tab') {
+            if (toolCallName === 'read_current_editor_state') {
               const result = await executeTool(toolCallName as LocalToolName, args);
               actionResultMsg = result.output;
               updateFallbackToolStep((step) => ({
