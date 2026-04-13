@@ -107,6 +107,7 @@ export interface AIWorkspaceState {
   historySessions: ChatSession[];
   isChatOpen: boolean;
   isHistoryOpen: boolean;
+  selectedModelMode: 'chat' | 'reasoner';
   copiedId: number | null;
   appliedId: number | null;
 }
@@ -130,6 +131,7 @@ export interface AIWorkspaceActions {
   openChat: () => void;
   closeChat: () => void;
   toggleHistory: () => void;
+  setSelectedModelMode: (mode: 'chat' | 'reasoner') => void;
 }
 
 const generateUUID = () =>
@@ -856,13 +858,13 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
   const [historySessions, setHistorySessions] = useState<ChatSession[]>([]);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [selectedModelMode, setSelectedModelMode] = useState<'chat' | 'reasoner'>('chat');
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [appliedId, setAppliedId] = useState<number | null>(null);
 
   const messagesRef = useRef(messages);
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSignalRef = useRef<AbortSignal | null>(null);
-  const thinkingStartTimeRef = useRef<number | null>(null);  // 思考开始时间
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1341,7 +1343,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         message.role === 'ai' ? { ...message, suggestedQuestions: undefined } : message,
       );
       const newMessages: ChatMessage[] = [...cleanedOldMessages, { role: 'user', text: userText }];
-      const placeholderMessage: ChatMessage = { role: 'ai', text: '', reasoning: '' };
+      const placeholderMessage: ChatMessage = { role: 'ai', text: '', reasoning: '', isThinking: false };
       const stagedMessages = [...newMessages, placeholderMessage];
       messagesRef.current = stagedMessages;
       setMessages(stagedMessages);
@@ -1374,30 +1376,39 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，切换到“动态 / 文章 / 播客”tab，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。`
         : '你是一个智能内容助手。';
 
-      try {
-        let selectedModel = 'deepseek-reasoner';
-        let useTools = true;
-        let intent: 'TOOL' | 'REASON' | 'CHAT' = 'CHAT';
+      let thinkingStartTime: number | undefined;
+      let thinkingDuration: number | undefined;
+      let isThinking = false;
 
-        const routerPrompt = `请分析用户的最后一条消息，判断其意图属于以下哪一种：
-1. "TOOL": 用户要求执行某种界面操作（如：打开文件、勾选平台、开启自动发布、开始同步/分发等）。
-2. "REASON": 用户提出了复杂的创作问题，需要深度思考。
-3. "CHAT": 普通聊天或简单问答。
-请严格只回复 "TOOL", "REASON", 或 "CHAT" 三个词中的一个。`;
+      const closeThinkingStage = (endTime = Date.now()) => {
+        if (!isThinking || !thinkingStartTime) return;
+        thinkingDuration = Math.max(1, Math.round((endTime - thinkingStartTime) / 1000));
+        isThinking = false;
+      };
+
+      try {
+        let selectedModel = selectedModelMode === 'reasoner' ? 'deepseek-reasoner' : 'deepseek-chat';
+        let useTools = false;
+        let intent: 'TOOL' | 'REASON' | 'CHAT' = selectedModelMode === 'reasoner' ? 'REASON' : 'CHAT';
+
+        const toolRouterPrompt = `请判断用户最后一条消息是否要求执行界面操作或本地工具动作。
+如果需要调用工具（如：打开文件、切换 tab、勾选平台、开启自动发布、开始同步/分发等），只回复 "TOOL"。
+如果不需要调用工具，只回复 "NO_TOOL"。`;
 
         if (appContext && shouldForceToolIntent(userText)) {
           intent = 'TOOL';
+          useTools = true;
         }
 
         try {
-          if (intent !== 'TOOL') {
+          if (intent !== 'TOOL' && appContext) {
             const routerResponse = await fetchExternalResponse(MODEL_API_URL, {
               method: 'POST',
               headers: MODEL_API_HEADERS,
               body: JSON.stringify({
                 model: 'deepseek-chat',
                 messages: [
-                  { role: 'system', content: routerPrompt },
+                  { role: 'system', content: toolRouterPrompt },
                   { role: 'user', content: userText },
                 ],
                 max_tokens: 5,
@@ -1407,21 +1418,14 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             if (routerResponse.ok) {
               const routerData = await routerResponse.json();
               const detectedIntent = routerData.choices[0]?.message?.content?.trim();
-              if (detectedIntent === 'TOOL' || detectedIntent === 'REASON' || detectedIntent === 'CHAT') {
-                intent = detectedIntent;
-              }
-              if (intent === 'REASON') {
-                selectedModel = 'deepseek-reasoner';
-                useTools = false;
-              } else if (intent === 'CHAT') {
-                // CHAT 意图使用 deepseek-chat，不使用工具
-                selectedModel = 'deepseek-chat';
-                useTools = false;
+              if (detectedIntent === 'TOOL') {
+                intent = 'TOOL';
+                useTools = true;
               }
             }
           }
         } catch (err) {
-          console.warn('Intent router failed, falling back to chat model.', err);
+          console.warn('Tool intent router failed, falling back to selected model.', err);
         }
 
         if (intent === 'TOOL' && appContext) {
@@ -1521,10 +1525,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 
         if (!response.ok) throw new Error(`API error: ${response.status}`);
 
-        // 记录思考开始时间
-        const thinkingStartTime = Date.now();
-        thinkingStartTimeRef.current = thinkingStartTime;
-
         const reader = response.body?.getReader();
         if (!reader) throw new Error('No stream reader available');
         const decoder = new TextDecoder('utf-8');
@@ -1549,9 +1549,25 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               const data = JSON.parse(dataStr);
               const delta = data.choices?.[0]?.delta;
               if (!delta) continue;
-              if (delta.reasoning_content) aiReasoning += delta.reasoning_content;
-              if (delta.content) aiText += delta.content;
+              const hasReasoningDelta = typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0;
+              const hasContentDelta = typeof delta.content === 'string' && delta.content.length > 0;
+              const hasToolCallDelta = Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0;
+
+              if (hasReasoningDelta) {
+                aiReasoning += delta.reasoning_content;
+                if (!thinkingStartTime) {
+                  thinkingStartTime = Date.now();
+                }
+                isThinking = true;
+              }
+
+              if (hasContentDelta) {
+                closeThinkingStage();
+                aiText += delta.content;
+              }
+
               if (delta.tool_calls && delta.tool_calls.length > 0) {
+                closeThinkingStage();
                 const tc = delta.tool_calls[0];
                 if (tc.function?.name) toolCallName = tc.function.name;
                 if (tc.function?.arguments) toolCallArgs += tc.function.arguments;
@@ -1560,21 +1576,23 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               if (data.usage) {
                 usage = data.usage;
               }
-              updateLastAssistantMessage((message) => ({
-                ...message,
-                text: aiText || (toolCallName ? '正在执行操作...' : ''),
-                reasoning: aiReasoning,
-                thinkingStartTime,
-              }));
+              if (hasReasoningDelta || hasContentDelta || hasToolCallDelta || data.usage) {
+                updateLastAssistantMessage((message) => ({
+                  ...message,
+                  text: aiText || (toolCallName ? '正在执行操作...' : ''),
+                  reasoning: aiReasoning,
+                  thinkingStartTime: isThinking ? thinkingStartTime : undefined,
+                  thinkingDuration,
+                  isThinking,
+                }));
+              }
             } catch {
               // ignore malformed chunk
             }
           }
         }
 
-        // 计算思考耗时
-        const thinkingDuration = Math.round((Date.now() - thinkingStartTime) / 1000);
-        thinkingStartTimeRef.current = null;
+        closeThinkingStage();
 
         const toolCallApprovals: AgentApprovalRequest[] = [];
         let toolCallTodos: TodoItem[] | undefined;
@@ -1808,9 +1826,13 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         setMessages(finalMessages);
         await saveSession(currentSessionId, newTitle, finalMessages);
       } catch (error) {
+        closeThinkingStage();
         console.error('Chat API Error:', error);
         updateLastAssistantMessage((message) => ({
           ...message,
+          thinkingStartTime: undefined,
+          thinkingDuration: message.thinkingDuration ?? thinkingDuration,
+          isThinking: false,
           text: buildApiErrorMessage(error),
         }));
       } finally {
@@ -1818,7 +1840,6 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         setIsLoading(false);
         abortControllerRef.current = null;
         requestSignalRef.current = null;
-        thinkingStartTimeRef.current = null;
       }
     },
     [
@@ -1983,6 +2004,9 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     setIsHistoryOpen(false);
   }, []);
   const toggleHistory = useCallback(() => setIsHistoryOpen((prev) => !prev), []);
+  const updateSelectedModelMode = useCallback((mode: 'chat' | 'reasoner') => {
+    setSelectedModelMode(mode);
+  }, []);
 
   const renderMarkdown = useCallback((content: string) => {
     const html = marked.parse(content, { async: false }) as string;
@@ -1999,6 +2023,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
       historySessions,
       isChatOpen,
       isHistoryOpen,
+      selectedModelMode,
       copiedId,
       appliedId,
     } satisfies AIWorkspaceState,
@@ -2017,6 +2042,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
       openChat,
       closeChat,
       toggleHistory,
+      setSelectedModelMode: updateSelectedModelMode,
     } satisfies AIWorkspaceActions,
     renderMarkdown,
   };

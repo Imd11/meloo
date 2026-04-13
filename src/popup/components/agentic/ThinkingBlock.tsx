@@ -43,7 +43,7 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
-  // 实时计时：流式时每秒更新
+  // 仅在 thinking 阶段活跃时每秒更新
   useEffect(() => {
     if (!isStreaming || !startTime) return;
 
@@ -89,14 +89,14 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   const getHeadingText = () => {
     if (isStreaming) {
       if (hasDuration && displayDuration > 0) {
-        return `思考中... ${displayDuration}s`;
+        return `思考中 · ${displayDuration}s`;
       }
-      return '思考中...';
+      return '思考中';
     }
     if (hasDuration && displayDuration > 0) {
-      return `思考已完成 · ${displayDuration}s`;
+      return `思考 · ${displayDuration}s`;
     }
-    return '思考已完成';
+    return '思考';
   };
 
   const headingText = getHeadingText();

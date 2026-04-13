@@ -55,6 +55,7 @@ export interface ChatMessage {
   cost?: number;  // USD
   thinkingDuration?: number;  // 思考耗时 (秒)
   thinkingStartTime?: number;  // 流式开始时间戳 (ms)，仅流式过程中使用
+  isThinking?: boolean;  // 是否仍处于 thinking 阶段，仅流式过程中使用
 }
 
 export interface ChatSession {

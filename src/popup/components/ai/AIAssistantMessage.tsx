@@ -57,7 +57,7 @@ export const AIAssistantMessage: React.FC<AIAssistantMessageProps> = ({
       {message.reasoning && (
         <ThinkingBlock
           content={message.reasoning}
-          isStreaming={isStreaming}
+          isStreaming={message.isThinking === true}
           startTime={thinkingStartTime}
           duration={message.thinkingDuration}
           defaultExpanded={false}

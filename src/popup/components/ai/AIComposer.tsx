@@ -4,15 +4,24 @@ interface AIComposerProps {
   isStreaming: boolean;
   onSendMessage: (content: string) => Promise<void>;
   onStopGeneration: () => void;
+  selectedModelMode: 'chat' | 'reasoner';
+  onSelectModelMode: (mode: 'chat' | 'reasoner') => void;
   appContext: any;
   messagesContainerRef?: React.MutableRefObject<HTMLDivElement | null>;
   autoFocusToken?: string | number;
 }
 
+const MODEL_OPTIONS = [
+  { id: 'chat', label: '聊天' },
+  { id: 'reasoner', label: '推理' },
+] as const;
+
 export const AIComposer: React.FC<AIComposerProps> = ({
   isStreaming,
   onSendMessage,
   onStopGeneration,
+  selectedModelMode,
+  onSelectModelMode,
   appContext: _appContext,
   messagesContainerRef,
   autoFocusToken,
@@ -20,8 +29,10 @@ export const AIComposer: React.FC<AIComposerProps> = ({
   const [inputValue, setInputValue] = useState('');
   const [isAddHovered, setIsAddHovered] = useState(false);
   const [isModelHovered, setIsModelHovered] = useState(false);
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
   const [isSendHovered, setIsSendHovered] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -34,6 +45,27 @@ export const AIComposer: React.FC<AIComposerProps> = ({
     if (!autoFocusToken) return;
     textareaRef.current?.focus();
   }, [autoFocusToken]);
+
+  useEffect(() => {
+    if (!isModelMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!modelMenuRef.current?.contains(event.target as Node)) {
+        setIsModelMenuOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsModelMenuOpen(false);
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [isModelMenuOpen]);
 
   const handleSend = useCallback(async () => {
     const content = inputValue.trim();
@@ -151,23 +183,83 @@ export const AIComposer: React.FC<AIComposerProps> = ({
             </button>
 
             <div
+              ref={modelMenuRef}
+              style={{ position: 'relative' }}
               onMouseEnter={() => setIsModelHovered(true)}
               onMouseLeave={() => setIsModelHovered(false)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                fontSize: 12,
-                color: isModelHovered ? 'var(--c-fg)' : 'var(--c-fg-muted)',
-                background: isModelHovered ? 'var(--c-elevated)' : 'transparent',
-                padding: '4px 10px',
-                borderRadius: 14,
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-              }}
             >
-              <span>deepseek</span>
-              <ChevronDownIcon />
+              <button
+                type="button"
+                onClick={() => setIsModelMenuOpen((value) => !value)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontSize: 12,
+                  color: isModelHovered || isModelMenuOpen ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+                  background: isModelHovered || isModelMenuOpen ? 'var(--c-elevated)' : 'transparent',
+                  padding: '4px 10px',
+                  borderRadius: 14,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s',
+                  border: 'none',
+                }}
+              >
+                <span>{MODEL_OPTIONS.find((option) => option.id === selectedModelMode)?.label ?? '聊天'}</span>
+                <ChevronDownIcon />
+              </button>
+
+              {isModelMenuOpen ? (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    bottom: 'calc(100% + 8px)',
+                    minWidth: 112,
+                    padding: 6,
+                    borderRadius: 12,
+                    border: '1px solid var(--c-border)',
+                    background: 'var(--c-surface)',
+                    boxShadow: '0 10px 28px rgba(0,0,0,0.12)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                    zIndex: 20,
+                  }}
+                >
+                  {MODEL_OPTIONS.map((option) => {
+                    const isSelected = option.id === selectedModelMode;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectModelMode(option.id);
+                          setIsModelMenuOpen(false);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          width: '100%',
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: 'none',
+                          background: isSelected ? 'var(--c-elevated)' : 'transparent',
+                          color: isSelected ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+                          fontSize: 12,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span>{option.label}</span>
+                        {isSelected ? <CheckIcon /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -231,6 +323,12 @@ const PlusIcon = () => (
 const ChevronDownIcon = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <polyline points="6 9 12 15 18 9" />
+  </svg>
+);
+
+const CheckIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="20 6 9 17 4 12" />
   </svg>
 );
 

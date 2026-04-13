@@ -26,6 +26,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
   renderMarkdown,
   appContext,
 }) => {
+  const CHAT_CLOSE_DURATION_MS = 220;
   const {
     messages,
     isStreaming,
@@ -34,6 +35,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
     historySessions,
     isChatOpen,
     isHistoryOpen,
+    selectedModelMode,
     copiedId,
     appliedId,
   } = state;
@@ -50,6 +52,7 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
     openChat,
     closeChat,
     toggleHistory,
+    setSelectedModelMode,
     resolveApproval,
   } = actions;
 
@@ -62,24 +65,41 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
   const [isChatClosing, setIsChatClosing] = React.useState(false);
   const [focusToken, setFocusToken] = React.useState(0);
   const isDraggingRef = React.useRef(false);
+  const closeTimeoutRef = React.useRef<number | null>(null);
   const clickStartPosRef = React.useRef({ x: 0, y: 0 });
   const lastPointerPosRef = React.useRef({ x: 0, y: 0 });
   const messagesContainerRef = React.useRef<HTMLDivElement | null>(null);
   const panelRef = React.useRef<HTMLDivElement | null>(null);
 
   const handleOpenChat = React.useCallback(() => {
+    if (closeTimeoutRef.current !== null) {
+      window.clearTimeout(closeTimeoutRef.current);
+      closeTimeoutRef.current = null;
+    }
     setIsChatClosing(false);
     openChat();
     setFocusToken((value) => value + 1);
   }, [openChat]);
 
   const handleCloseChat = React.useCallback(() => {
+    if (closeTimeoutRef.current !== null) {
+      window.clearTimeout(closeTimeoutRef.current);
+    }
     setIsChatClosing(true);
-    window.setTimeout(() => {
+    closeTimeoutRef.current = window.setTimeout(() => {
       closeChat();
       setIsChatClosing(false);
-    }, 250);
-  }, [closeChat]);
+      closeTimeoutRef.current = null;
+    }, CHAT_CLOSE_DURATION_MS);
+  }, [CHAT_CLOSE_DURATION_MS, closeChat]);
+
+  React.useEffect(() => {
+    return () => {
+      if (closeTimeoutRef.current !== null) {
+        window.clearTimeout(closeTimeoutRef.current);
+      }
+    };
+  }, []);
 
   React.useEffect(() => {
     const handleResize = () => {
@@ -242,9 +262,10 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
     overscrollBehavior: 'contain',
     cursor: 'default',
     animation: isChatClosing
-      ? 'chatClose 0.25s cubic-bezier(0.4, 0, 0.2, 1) forwards'
+      ? `chatClose ${CHAT_CLOSE_DURATION_MS}ms cubic-bezier(0.4, 0, 1, 1) forwards`
       : 'chatPop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
     transformOrigin: `${isLeftHalf ? 'left' : 'right'} ${isTopHalf ? 'top' : 'bottom'}`,
+    willChange: 'transform, opacity',
   };
 
   return (
@@ -278,8 +299,9 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
               100% { transform: scale(1) translateY(0); opacity: 1; }
             }
             @keyframes chatClose {
-              0% { transform: scale(1) translateY(0); }
-              100% { transform: scale(0.9) translateY(10px); }
+              0% { transform: scale(1) translateY(0); opacity: 1; }
+              72% { transform: scale(0.965) translateY(8px); opacity: 0.97; }
+              100% { transform: scale(0.94) translateY(12px); opacity: 0; }
             }
             @keyframes typingDot {
               0%, 100% { transform: scale(1); opacity: 0.5; }
@@ -433,6 +455,8 @@ export const AIWorkspaceShell: React.FC<AIWorkspaceShellProps> = ({
               isStreaming={isStreaming}
               onSendMessage={sendMessage}
               onStopGeneration={stopGeneration}
+              selectedModelMode={selectedModelMode}
+              onSelectModelMode={setSelectedModelMode}
               appContext={appContext}
               messagesContainerRef={messagesContainerRef}
               autoFocusToken={`${focusToken}:${currentSessionId}`}
