@@ -2071,53 +2071,6 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     return normalizeTableGapSelection(node);
   }, []);
 
-  const insertParagraphAfterBlock = useCallback((blockId: string) => {
-    const index = blocksRef.current.findIndex((block) => block.id === blockId);
-    if (index < 0) return false;
-
-    const nextBlock: MarkdownBlock = {
-      id: createEditorBlockId(),
-      type: 'paragraph',
-      text: '',
-    };
-    const nextBlocks = [...blocksRef.current];
-    nextBlocks.splice(index + 1, 0, nextBlock);
-    updateBlocksAndFocus(nextBlocks, { blockId: nextBlock.id, placement: 'start' });
-    setActiveEditingBlockId(nextBlock.id);
-    return true;
-  }, [updateBlocksAndFocus]);
-
-  const handleRootPointerDownCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    const root = rootRef.current;
-    if (!root) return;
-
-    const target = event.target as HTMLElement | null;
-    if (
-      target?.closest('[data-md-floating]') ||
-      target?.closest('[data-md-handle="true"]')
-    ) {
-      return;
-    }
-
-    if (target && getBlockIdFromNode(target)) {
-      return;
-    }
-
-    const lastBlock = blocksRef.current[blocksRef.current.length - 1];
-    if (!lastBlock || lastBlock.type !== 'table') {
-      return;
-    }
-
-    const lastNode = blockRefs.current.get(lastBlock.id);
-    if (!lastNode || !isPointBelowRenderedTable(lastNode, event.clientY)) {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    insertParagraphAfterBlock(lastBlock.id);
-  }, [insertParagraphAfterBlock]);
-
   function getCurrentSelectionSnapshot(): PendingFocusTarget | null {
     const root = rootRef.current;
     if (!root) return null;
@@ -2209,6 +2162,53 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     },
     [commitBlocks]
   );
+
+  const insertParagraphAfterBlock = useCallback((blockId: string) => {
+    const index = blocksRef.current.findIndex((block) => block.id === blockId);
+    if (index < 0) return false;
+
+    const nextBlock: MarkdownBlock = {
+      id: createEditorBlockId(),
+      type: 'paragraph',
+      text: '',
+    };
+    const nextBlocks = [...blocksRef.current];
+    nextBlocks.splice(index + 1, 0, nextBlock);
+    updateBlocksAndFocus(nextBlocks, { blockId: nextBlock.id, placement: 'start' });
+    setActiveEditingBlockId(nextBlock.id);
+    return true;
+  }, [updateBlocksAndFocus]);
+
+  const handleRootPointerDownCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest('[data-md-floating]') ||
+      target?.closest('[data-md-handle="true"]')
+    ) {
+      return;
+    }
+
+    if (target && getBlockIdFromNode(target)) {
+      return;
+    }
+
+    const lastBlock = blocksRef.current[blocksRef.current.length - 1];
+    if (!lastBlock || lastBlock.type !== 'table') {
+      return;
+    }
+
+    const lastNode = blockRefs.current.get(lastBlock.id);
+    if (!lastNode || !isPointBelowRenderedTable(lastNode, event.clientY)) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    insertParagraphAfterBlock(lastBlock.id);
+  }, [insertParagraphAfterBlock]);
 
   const syncBlockFromDom = useCallback(
     (blockId: string) => {
