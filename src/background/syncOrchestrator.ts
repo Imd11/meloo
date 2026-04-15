@@ -107,10 +107,10 @@ const isTransientFrameError = (error: unknown): boolean => {
 
 const executeMainWorldWithRetry = async <T>(
   tabId: number,
-  func: (...args: any[]) => T,
+  func: (...args: any[]) => T | Promise<T>,
   args: any[] = [],
   retries = 2,
-): Promise<T | undefined> => {
+): Promise<Awaited<T> | undefined> => {
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const [result] = await chrome.scripting.executeScript({
@@ -119,7 +119,7 @@ const executeMainWorldWithRetry = async <T>(
         func,
         args,
       });
-      return result?.result as T | undefined;
+      return result?.result as Awaited<T> | undefined;
     } catch (error) {
       if (!isTransientFrameError(error) || attempt === retries) {
         throw error;
@@ -900,10 +900,10 @@ const syncOnePlatformWithTab = async (
     tabId = await ensureAvailableTab(tabId, config);
 
     const runMainWorld = async <T>(
-      func: (...args: any[]) => T,
+      func: (...args: any[]) => T | Promise<T>,
       args: any[] = [],
       retries = 2,
-    ): Promise<T | undefined> => {
+    ): Promise<Awaited<T> | undefined> => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         tabId = await ensureAvailableTab(tabId, config);
         try {
@@ -8348,6 +8348,18 @@ function mainWorldClickSubstackNoteImageButton(waitMs: number): Promise<boolean>
       el.click();
     };
 
+    const textOf = (el: HTMLElement): string =>
+      [
+        el.innerText ?? '',
+        el.textContent ?? '',
+        el.getAttribute('aria-label') ?? '',
+        el.getAttribute('title') ?? '',
+      ]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
     const findPopupRoot = (): HTMLElement | null =>
       Array.from(document.querySelectorAll('div, section, article'))
         .find((el): el is HTMLElement => {
@@ -11760,7 +11772,7 @@ function mainWorldComposeAndSubmitFacebookPost(
     };
 
     const click = (target: HTMLElement) => {
-      const clickable = findTopCardTarget(target);
+      const clickable = findClickableAncestor(target) ?? target;
       performClick(clickable);
     };
 
