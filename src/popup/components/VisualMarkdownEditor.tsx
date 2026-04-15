@@ -1352,6 +1352,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   const blockMarkdown = useMemo(() => serializeBlockToMarkdown(block), [block]);
   const rendersRawImagePreview = block.type === 'raw-markdown' && isStandaloneImageHtml(block.raw);
   const showTableQuickAddControls = block.type === 'table' && (isEditing || isActive);
+  const tableBottomGutter = block.type === 'table' ? 20 : 0;
   const blockHtml = useMemo(() => {
     if (block.type === 'raw-markdown' && !rendersRawImagePreview) {
       return '';
@@ -1455,7 +1456,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
         position: 'relative',
         paddingLeft: 26,
         marginBottom: 1,
-        paddingBottom: showTableQuickAddControls ? 20 : 0,
+        paddingBottom: tableBottomGutter,
         minHeight: block.type === 'divider' ? 18 : 26,
       }}
     >
