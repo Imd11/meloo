@@ -33,6 +33,7 @@ type TurnIntoAction =
   | 'divider';
 
 type InlineAction = 'bold' | 'italic' | 'code' | 'link' | 'strikethrough';
+type TableAction = 'add-row' | 'add-column' | 'delete-row' | 'delete-column';
 
 interface TurnIntoOption {
   label: string;
@@ -67,6 +68,8 @@ interface PendingFocusTarget {
   listItemIndex?: number;
   listItemTextOffset?: number;
   textOffset?: number;
+  tableRowIndex?: number;
+  tableColumnIndex?: number;
 }
 
 const TURN_INTO_OPTIONS: TurnIntoOption[] = [
@@ -88,6 +91,13 @@ const INLINE_BUBBLE_ACTIONS: Array<{ label: string; value: InlineAction }> = [
   { label: '</>', value: 'code' },
   { label: 'Link', value: 'link' },
   { label: 'S', value: 'strikethrough' },
+];
+
+const TABLE_ACTIONS: Array<{ label: string; value: TableAction; title: string }> = [
+  { label: '+行', value: 'add-row', title: '在当前行下方插入一行' },
+  { label: '+列', value: 'add-column', title: '在当前列右侧插入一列' },
+  { label: '-行', value: 'delete-row', title: '删除当前行' },
+  { label: '-列', value: 'delete-column', title: '删除当前列' },
 ];
 
 const LOCAL_FILE_PATH_REGEXP =
@@ -122,6 +132,82 @@ const getTableCellAlignment = (cell: HTMLTableCellElement | undefined): 'left' |
   }
 
   return null;
+};
+
+interface TableCellContext {
+  table: HTMLTableElement;
+  row: HTMLTableRowElement;
+  cell: HTMLTableCellElement;
+  rowIndex: number;
+  columnIndex: number;
+  rowCount: number;
+  columnCount: number;
+  isHeaderRow: boolean;
+}
+
+const getTableRows = (table: HTMLTableElement): HTMLTableRowElement[] =>
+  Array.from(table.rows).filter((row) => row.closest('table') === table);
+
+const getTableColumnCount = (rows: readonly HTMLTableRowElement[]): number =>
+  Math.max(1, ...rows.map((row) => row.cells.length));
+
+const buildTableCellContext = (
+  table: HTMLTableElement,
+  row: HTMLTableRowElement,
+  cell: HTMLTableCellElement
+): TableCellContext | null => {
+  const rows = getTableRows(table);
+  const rowIndex = rows.indexOf(row);
+  const columnIndex = Array.from(row.cells).indexOf(cell);
+
+  if (rowIndex < 0 || columnIndex < 0) {
+    return null;
+  }
+
+  return {
+    table,
+    row,
+    cell,
+    rowIndex,
+    columnIndex,
+    rowCount: rows.length,
+    columnCount: getTableColumnCount(rows),
+    isHeaderRow: row.parentElement?.tagName === 'THEAD',
+  };
+};
+
+const getTableCellContext = (root: HTMLElement): TableCellContext | null => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  const cell = (
+    selection.anchorNode instanceof HTMLElement
+      ? selection.anchorNode
+      : selection.anchorNode?.parentElement
+  )?.closest('th, td');
+
+  if (!(cell instanceof HTMLTableCellElement) || !root.contains(cell)) {
+    return null;
+  }
+
+  const row = cell.closest('tr');
+  const table = cell.closest('table');
+  if (!(row instanceof HTMLTableRowElement) || !(table instanceof HTMLTableElement) || !root.contains(table)) {
+    return null;
+  }
+
+  return buildTableCellContext(table, row, cell);
+};
+
+const getFallbackTableCellContext = (root: HTMLElement): TableCellContext | null => {
+  const table = root.querySelector('table');
+  if (!(table instanceof HTMLTableElement)) return null;
+
+  const rows = getTableRows(table);
+  const row = rows.find((candidate) => candidate.cells.length > 0);
+  const cell = row?.cells[0];
+
+  return row && cell instanceof HTMLTableCellElement ? buildTableCellContext(table, row, cell) : null;
 };
 
 const serializeTableElementToMarkdown = (
@@ -482,6 +568,82 @@ const focusTextOffset = (node: HTMLElement, offset: number): void => {
   if (host instanceof HTMLElement) {
     host.focus();
   }
+};
+
+const focusTableCell = (
+  root: HTMLElement,
+  rowIndex: number,
+  columnIndex: number,
+  placement: 'start' | 'end'
+): void => {
+  const table = root.querySelector('table');
+  if (!(table instanceof HTMLTableElement)) {
+    focusBlockBoundary(root, placement);
+    return;
+  }
+
+  const rows = getTableRows(table);
+  const row = rows[Math.min(Math.max(rowIndex, 0), rows.length - 1)];
+  if (!row) {
+    focusBlockBoundary(root, placement);
+    return;
+  }
+
+  const cells = Array.from(row.cells);
+  const cell = cells[Math.min(Math.max(columnIndex, 0), cells.length - 1)];
+  if (!(cell instanceof HTMLTableCellElement)) {
+    focusBlockBoundary(root, placement);
+    return;
+  }
+
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT, {
+    acceptNode(textNode) {
+      return textNode.textContent && textNode.textContent.length > 0
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP;
+    },
+  });
+
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    textNodes.push(current as Text);
+    current = walker.nextNode();
+  }
+
+  const range = document.createRange();
+  if (textNodes.length > 0) {
+    const target = placement === 'start' ? textNodes[0] : textNodes[textNodes.length - 1];
+    range.setStart(target, placement === 'start' ? 0 : target.textContent?.length ?? 0);
+    range.collapse(true);
+  } else {
+    range.selectNodeContents(cell);
+    range.collapse(placement === 'start');
+  }
+
+  if (!replaceSelectionRangeSafely(range)) return;
+  const host = root.closest('[contenteditable="true"]');
+  if (host instanceof HTMLElement) {
+    host.focus();
+  }
+};
+
+const createEmptyTableCell = (tagName: 'th' | 'td'): HTMLTableCellElement => {
+  const cell = document.createElement(tagName);
+  cell.textContent = '';
+  return cell;
+};
+
+const getOrCreateTableBody = (table: HTMLTableElement): HTMLTableSectionElement => {
+  const existingBody = Array.from(table.tBodies).find((section) => section.closest('table') === table);
+  if (existingBody) return existingBody;
+
+  const body = document.createElement('tbody');
+  table.appendChild(body);
+  return body;
 };
 
 const insertPlainTextAtSelection = (text: string): void => {
@@ -905,6 +1067,7 @@ interface EditableBlockProps {
   onHandleClick: (blockId: string, rect: DOMRect) => void;
   onForcedSyncComplete: (blockId: string) => void;
   onHoverChange: (blockId: string | null) => void;
+  onTableAction: (blockId: string, action: TableAction) => void;
   registerRef: (blockId: string, node: HTMLDivElement | null) => void;
 }
 
@@ -921,6 +1084,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   onHandleClick,
   onForcedSyncComplete,
   onHoverChange,
+  onTableAction,
   registerRef,
 }) => {
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -1153,6 +1317,57 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
               </svg>
             </button>
           )}
+
+          {block.type === 'table' && (isEditing || isActive || handleVisible) && (
+            <div
+              contentEditable={false}
+              style={{
+                position: 'absolute',
+                top: 8,
+                right: 8,
+                zIndex: 3,
+                display: 'flex',
+                gap: 6,
+                padding: 4,
+                borderRadius: 10,
+                background: 'color-mix(in srgb, var(--c-surface) 90%, transparent)',
+                border: '1px solid var(--c-border-subtle)',
+                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+              }}
+            >
+              {TABLE_ACTIONS.map((action) => (
+                <button
+                  key={action.value}
+                  type="button"
+                  aria-label={action.title}
+                  title={action.title}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onTableAction(block.id, action.value);
+                  }}
+                  style={{
+                    height: 26,
+                    padding: '0 8px',
+                    border: '1px solid var(--c-border-subtle)',
+                    borderRadius: 8,
+                    background: 'var(--c-surface)',
+                    color: 'var(--c-fg)',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div
             ref={(node) => {
               contentRef.current = node;
@@ -1293,6 +1508,16 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             pendingFocus.listItemIndex,
             pendingFocus.placement,
             pendingFocus.listItemTextOffset
+          );
+        } else if (
+          typeof pendingFocus.tableRowIndex === 'number' &&
+          typeof pendingFocus.tableColumnIndex === 'number'
+        ) {
+          focusTableCell(
+            node,
+            pendingFocus.tableRowIndex,
+            pendingFocus.tableColumnIndex,
+            pendingFocus.placement
           );
         } else if (typeof pendingFocus.textOffset === 'number') {
           focusTextOffset(node, pendingFocus.textOffset);
@@ -1467,6 +1692,109 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       replaceBlockWithBlocks(blockId, parsed);
     },
     [replaceBlockWithBlocks, turndown]
+  );
+
+  const handleTableAction = useCallback(
+    (blockId: string, action: TableAction) => {
+      const node = blockRefs.current.get(blockId);
+      const currentBlock = blocksRef.current.find((block) => block.id === blockId);
+      if (!node || !currentBlock || currentBlock.type !== 'table') return;
+
+      const context = getTableCellContext(node) ?? getFallbackTableCellContext(node);
+      if (!context) return;
+
+      let focusTarget: PendingFocusTarget | null = null;
+
+      switch (action) {
+        case 'add-row': {
+          const section =
+            context.isHeaderRow
+              ? getOrCreateTableBody(context.table)
+              : context.row.parentElement instanceof HTMLTableSectionElement
+                ? context.row.parentElement
+                : getOrCreateTableBody(context.table);
+          const newRow = document.createElement('tr');
+          for (let index = 0; index < context.columnCount; index += 1) {
+            newRow.appendChild(createEmptyTableCell('td'));
+          }
+
+          if (context.isHeaderRow) {
+            section.insertBefore(newRow, section.firstChild);
+          } else {
+            context.row.insertAdjacentElement('afterend', newRow);
+          }
+
+          focusTarget = {
+            blockId,
+            placement: 'start',
+            tableRowIndex: context.rowIndex + 1,
+            tableColumnIndex: Math.min(context.columnIndex, context.columnCount - 1),
+          };
+          break;
+        }
+        case 'add-column': {
+          getTableRows(context.table).forEach((row) => {
+            const tagName = row.parentElement?.tagName === 'THEAD' ? 'th' : 'td';
+            const newCell = createEmptyTableCell(tagName);
+            const insertAfter = row.cells[Math.min(context.columnIndex, row.cells.length - 1)];
+
+            if (insertAfter instanceof HTMLTableCellElement) {
+              insertAfter.insertAdjacentElement('afterend', newCell);
+            } else {
+              row.appendChild(newCell);
+            }
+          });
+
+          focusTarget = {
+            blockId,
+            placement: 'start',
+            tableRowIndex: context.rowIndex,
+            tableColumnIndex: context.columnIndex + 1,
+          };
+          break;
+        }
+        case 'delete-row': {
+          if (context.isHeaderRow) return;
+          context.row.remove();
+
+          const rows = getTableRows(context.table);
+          if (rows.length === 0) {
+            focusTarget = { blockId, placement: 'start' };
+          } else {
+            focusTarget = {
+              blockId,
+              placement: 'start',
+              tableRowIndex: Math.min(context.rowIndex, rows.length - 1),
+              tableColumnIndex: Math.min(context.columnIndex, getTableColumnCount(rows) - 1),
+            };
+          }
+          break;
+        }
+        case 'delete-column': {
+          if (context.columnCount <= 1) return;
+
+          getTableRows(context.table).forEach((row) => {
+            const removeIndex = Math.min(context.columnIndex, row.cells.length - 1);
+            row.cells.item(removeIndex)?.remove();
+          });
+
+          const rows = getTableRows(context.table);
+          focusTarget = {
+            blockId,
+            placement: 'start',
+            tableRowIndex: Math.min(context.rowIndex, rows.length - 1),
+            tableColumnIndex: Math.max(0, Math.min(context.columnIndex, context.columnCount - 2)),
+          };
+          break;
+        }
+      }
+
+      syncBlockFromDom(blockId);
+      if (focusTarget) {
+        setPendingFocus(focusTarget);
+      }
+    },
+    [syncBlockFromDom]
   );
 
   const parseBlocksFromEditorRoot = useCallback(
@@ -1970,6 +2298,95 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       const currentIndex = blocksRef.current.findIndex((item) => item.id === blockId);
       const currentBlock = currentIndex >= 0 ? blocksRef.current[currentIndex] : null;
       const node = blockRefs.current.get(blockId);
+
+      if (
+        currentBlock &&
+        node &&
+        currentBlock.type === 'table' &&
+        event.key === 'Tab' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        const context = getTableCellContext(node) ?? getFallbackTableCellContext(node);
+        if (context) {
+          event.preventDefault();
+
+          if (event.shiftKey) {
+            if (context.columnIndex > 0) {
+              setPendingFocus({
+                blockId,
+                placement: 'end',
+                tableRowIndex: context.rowIndex,
+                tableColumnIndex: context.columnIndex - 1,
+              });
+              return;
+            }
+
+            if (context.rowIndex > 0) {
+              const rows = getTableRows(context.table);
+              const previousRow = rows[context.rowIndex - 1];
+              setPendingFocus({
+                blockId,
+                placement: 'end',
+                tableRowIndex: context.rowIndex - 1,
+                tableColumnIndex: Math.max(0, previousRow.cells.length - 1),
+              });
+              return;
+            }
+
+            const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+            if (previousBlock) {
+              setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+            }
+            return;
+          }
+
+          const isLastCellInRow = context.columnIndex >= context.row.cells.length - 1;
+          const isLastRow = context.rowIndex >= context.rowCount - 1;
+
+          if (!isLastCellInRow) {
+            setPendingFocus({
+              blockId,
+              placement: 'start',
+              tableRowIndex: context.rowIndex,
+              tableColumnIndex: context.columnIndex + 1,
+            });
+            return;
+          }
+
+          if (!isLastRow) {
+            setPendingFocus({
+              blockId,
+              placement: 'start',
+              tableRowIndex: context.rowIndex + 1,
+              tableColumnIndex: 0,
+            });
+            return;
+          }
+
+          const newRow = document.createElement('tr');
+          for (let index = 0; index < context.columnCount; index += 1) {
+            newRow.appendChild(createEmptyTableCell('td'));
+          }
+
+          if (context.isHeaderRow) {
+            const body = getOrCreateTableBody(context.table);
+            body.insertBefore(newRow, body.firstChild);
+          } else {
+            context.row.insertAdjacentElement('afterend', newRow);
+          }
+
+          syncBlockFromDom(blockId);
+          setPendingFocus({
+            blockId,
+            placement: 'start',
+            tableRowIndex: context.rowIndex + 1,
+            tableColumnIndex: 0,
+          });
+          return;
+        }
+      }
 
       if (
         currentBlock &&
@@ -2631,6 +3048,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           onHandleMouseDown={setPendingMenuBlockId}
           onForcedSyncComplete={handleForcedSyncComplete}
           onHoverChange={setHoveredBlockId}
+          onTableAction={handleTableAction}
           registerRef={(blockId, node) => {
             if (node) {
               blockRefs.current.set(blockId, node);
