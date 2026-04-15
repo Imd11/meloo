@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import TurndownService from 'turndown';
 import { renderMarkdownPreviewHtml } from './MarkdownPreview';
 import { useAutoHideScrollbar } from '../hooks/useAutoHideScrollbar';
@@ -1569,41 +1569,36 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [menuState]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!pendingFocus) return;
-
-    const raf = window.requestAnimationFrame(() => {
-      const node = blockRefs.current.get(pendingFocus.blockId);
-      const block = blocksRef.current.find((item) => item.id === pendingFocus.blockId);
-      if (node && block && isNodeConnectedToDocument(node)) {
-        syncEditableNodeWithBlock(node, block);
-        if (typeof pendingFocus.listItemIndex === 'number') {
-          focusListItem(
-            node,
-            pendingFocus.listItemIndex,
-            pendingFocus.placement,
-            pendingFocus.listItemTextOffset
-          );
-        } else if (
-          typeof pendingFocus.tableRowIndex === 'number' &&
-          typeof pendingFocus.tableColumnIndex === 'number'
-        ) {
-          focusTableCell(
-            node,
-            pendingFocus.tableRowIndex,
-            pendingFocus.tableColumnIndex,
-            pendingFocus.placement
-          );
-        } else if (typeof pendingFocus.textOffset === 'number') {
-          focusTextOffset(node, pendingFocus.textOffset);
-        } else {
-          focusBlockBoundary(node, pendingFocus.placement);
-        }
+    const node = blockRefs.current.get(pendingFocus.blockId);
+    const block = blocksRef.current.find((item) => item.id === pendingFocus.blockId);
+    if (node && block && isNodeConnectedToDocument(node)) {
+      syncEditableNodeWithBlock(node, block);
+      if (typeof pendingFocus.listItemIndex === 'number') {
+        focusListItem(
+          node,
+          pendingFocus.listItemIndex,
+          pendingFocus.placement,
+          pendingFocus.listItemTextOffset
+        );
+      } else if (
+        typeof pendingFocus.tableRowIndex === 'number' &&
+        typeof pendingFocus.tableColumnIndex === 'number'
+      ) {
+        focusTableCell(
+          node,
+          pendingFocus.tableRowIndex,
+          pendingFocus.tableColumnIndex,
+          pendingFocus.placement
+        );
+      } else if (typeof pendingFocus.textOffset === 'number') {
+        focusTextOffset(node, pendingFocus.textOffset);
+      } else {
+        focusBlockBoundary(node, pendingFocus.placement);
       }
-      setPendingFocus(null);
-    });
-
-    return () => window.cancelAnimationFrame(raf);
+    }
+    setPendingFocus(null);
   }, [blocks, pendingFocus]);
 
   const commitBlocks = useCallback(
