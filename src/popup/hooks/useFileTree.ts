@@ -180,6 +180,50 @@ async function getDirectoryHandleByPath(
   return current;
 }
 
+function isPathWithin(path: string, targetPath: string): boolean {
+  return path === targetPath || path.startsWith(`${targetPath}/`);
+}
+
+function replacePathPrefix(path: string, fromPath: string, toPath: string): string {
+  if (path === fromPath) return toPath;
+  return `${toPath}${path.slice(fromPath.length)}`;
+}
+
+function sanitizeFolderName(name: string): string {
+  return name.trim().replace(/^\/+|\/+$/g, '');
+}
+
+async function assertNameAvailable(
+  dir: FileSystemDirectoryHandle,
+  name: string,
+  ignoreName?: string
+): Promise<void> {
+  for await (const [entryName] of dir.entries()) {
+    if (entryName === name && entryName !== ignoreName) {
+      throw new Error(`"${name}" 已存在`);
+    }
+  }
+}
+
+async function copyDirectoryContents(
+  source: FileSystemDirectoryHandle,
+  target: FileSystemDirectoryHandle
+): Promise<void> {
+  for await (const [name, handle] of source.entries()) {
+    if (handle.kind === 'file') {
+      const sourceFile = await (handle as FileSystemFileHandle).getFile();
+      const targetFile = await target.getFileHandle(name, { create: true });
+      const writable = await targetFile.createWritable();
+      await writable.write(await sourceFile.arrayBuffer());
+      await writable.close();
+      continue;
+    }
+
+    const childTarget = await target.getDirectoryHandle(name, { create: true });
+    await copyDirectoryContents(handle as FileSystemDirectoryHandle, childTarget);
+  }
+}
+
 export function useFileTree(opts?: UseFileTreeOptions) {
   const [dirHandle, setDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -565,7 +609,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       const dir = dirHandleRef.current;
       if (!dir) return null;
 
-      const folderName = name.trim().replace(/^\/+|\/+$/g, '');
+      const folderName = sanitizeFolderName(name);
       if (!folderName) return null;
 
       try {
@@ -618,9 +662,13 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
       const safeName = ensureFileExtension(newName, entry.fileType);
       try {
+        if (activeFileRef.current?.name === entry.name) {
+          await flushPendingWrite();
+        }
         const parentDir = entry.parentPath
           ? await getDirectoryHandleByPath(dir, entry.parentPath)
           : dir;
+        await assertNameAvailable(parentDir, safeName, entry.baseName);
         // Read → create new → write → delete old
         const oldFile = await entry.handle.getFile();
         const content = await oldFile.text();
@@ -660,7 +708,100 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         setError(e instanceof Error ? e.message : '重命名失败');
       }
     },
+    [flushPendingWrite]
+  );
+
+  const deleteFolder = useCallback(
+    async (path: string) => {
+      const dir = dirHandleRef.current;
+      if (!dir) return;
+
+      try {
+        const folderName = getBaseName(path);
+        const parentPath = getParentPath(path);
+        const parentDir = parentPath
+          ? await getDirectoryHandleByPath(dir, parentPath)
+          : dir;
+        await parentDir.removeEntry(folderName, { recursive: true });
+
+        setFolders((prev) => prev.filter((folderPath) => !isPathWithin(folderPath, path)));
+        setFiles((prev) => prev.filter((entry) => !isPathWithin(entry.name, path)));
+
+        if (activeFileRef.current && isPathWithin(activeFileRef.current.name, path)) {
+          setActiveFile(null);
+          pendingDocument.current = null;
+          setFileSyncState('idle');
+        }
+        if (currentFileRef.current && isPathWithin(currentFileRef.current.name, path)) {
+          setCurrentFile(null);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '删除文件夹失败');
+      }
+    },
     []
+  );
+
+  const renameFolder = useCallback(
+    async (path: string, newName: string) => {
+      const dir = dirHandleRef.current;
+      if (!dir) return;
+
+      const folderName = sanitizeFolderName(newName);
+      if (!folderName) return;
+
+      const currentName = getBaseName(path);
+      if (folderName === currentName) return;
+
+      const activePath = activeFileRef.current?.name;
+      if (activePath && isPathWithin(activePath, path)) {
+        await flushPendingWrite();
+      }
+
+      const parentPath = getParentPath(path);
+      const nextPath = parentPath ? `${parentPath}/${folderName}` : folderName;
+      let createdTarget = false;
+
+      try {
+        const parentDir = parentPath
+          ? await getDirectoryHandleByPath(dir, parentPath)
+          : dir;
+        await assertNameAvailable(parentDir, folderName, currentName);
+
+        const sourceDir = await parentDir.getDirectoryHandle(currentName);
+        const targetDir = await parentDir.getDirectoryHandle(folderName, { create: true });
+        createdTarget = true;
+        await copyDirectoryContents(sourceDir, targetDir);
+        await parentDir.removeEntry(currentName, { recursive: true });
+
+        const snapshot = await readDirectorySnapshot(dir);
+        setFiles(snapshot.files);
+        setFolders(snapshot.folders);
+
+        if (activeFileRef.current && isPathWithin(activeFileRef.current.name, path)) {
+          const nextActivePath = replacePathPrefix(activeFileRef.current.name, path, nextPath);
+          setActiveFile(snapshot.files.find((entry) => entry.name === nextActivePath) ?? null);
+        }
+
+        if (currentFileRef.current && isPathWithin(currentFileRef.current.name, path)) {
+          const nextCurrentPath = replacePathPrefix(currentFileRef.current.name, path, nextPath);
+          setCurrentFile(snapshot.files.find((entry) => entry.name === nextCurrentPath) ?? null);
+        }
+      } catch (e) {
+        if (createdTarget) {
+          try {
+            const parentDir = parentPath
+              ? await getDirectoryHandleByPath(dir, parentPath)
+              : dir;
+            await parentDir.removeEntry(folderName, { recursive: true });
+          } catch {
+            // Ignore rollback failures and surface the original error below.
+          }
+        }
+        setError(e instanceof Error ? e.message : '重命名文件夹失败');
+      }
+    },
+    [flushPendingWrite]
   );
 
   return {
@@ -684,5 +825,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     createFolder,
     deleteFile,
     renameFile,
+    deleteFolder,
+    renameFolder,
   };
 }

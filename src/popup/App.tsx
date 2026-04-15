@@ -407,7 +407,7 @@ export const App: React.FC = () => {
     isLoading: fileTreeLoading, error: fileTreeError,
     bindDirectory, unbindDirectory, requestPermission,
     openFile, notifyDocumentChange, startNewDraft,
-    createFile, createMarkdownDocument, createFolder, deleteFile, renameFile,
+    createFile, createMarkdownDocument, createFolder, deleteFile, renameFile, deleteFolder, renameFolder,
   } = useFileTree({
     onExternalChange: (newContent, fileTitle) => {
       setContent(newContent);
@@ -954,6 +954,8 @@ export const App: React.FC = () => {
               onCreateFolder={(name, parentPath) => createFolder(name, parentPath)}
               onDeleteFile={(entry) => void deleteFile(entry)}
               onRenameFile={(entry, newName) => void renameFile(entry, newName)}
+              onDeleteFolder={(path) => void deleteFolder(path)}
+              onRenameFolder={(path, newName) => void renameFolder(path, newName)}
               onRequestPermission={() => void requestPermission()}
             />
           </div>

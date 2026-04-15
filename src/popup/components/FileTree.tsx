@@ -18,6 +18,8 @@ interface FileTreeProps {
   onCreateFolder: (name: string, parentPath?: string) => Promise<string | null> | string | null;
   onDeleteFile: (entry: FileEntry) => void;
   onRenameFile: (entry: FileEntry, newName: string) => void;
+  onDeleteFolder: (path: string) => void;
+  onRenameFolder: (path: string, newName: string) => void;
   onRequestPermission: () => void;
 }
 
@@ -344,6 +346,8 @@ interface FolderItemProps {
   isSelected: boolean;
   onToggle: () => void;
   onSelect: () => void;
+  onDelete: () => void;
+  onRename: (newName: string) => void;
 }
 
 const FolderItem: React.FC<FolderItemProps> = ({
@@ -354,95 +358,249 @@ const FolderItem: React.FC<FolderItemProps> = ({
   isSelected,
   onToggle,
   onSelect,
+  onDelete,
+  onRename,
 }) => {
   const { t } = useI18n();
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const itemRef = useRef<HTMLDivElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isRenaming && renameInputRef.current) {
+      renameInputRef.current.focus();
+      renameInputRef.current.select();
+    }
+  }, [isRenaming]);
+
+  useEffect(() => {
+    if (!menuOpen && !confirmDelete) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!itemRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+        setConfirmDelete(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        setConfirmDelete(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [confirmDelete, menuOpen]);
+
+  const startRename = () => {
+    setMenuOpen(false);
+    setRenameValue(name);
+    setIsRenaming(true);
+  };
+
+  const commitRename = (nextValue = renameValue) => {
+    const trimmed = nextValue.trim();
+    if (trimmed && trimmed !== name) onRename(trimmed);
+    setIsRenaming(false);
+  };
+
+  if (isRenaming) {
+    return (
+      <div style={{ padding: '3px 8px' }}>
+        <input
+          ref={renameInputRef}
+          value={renameValue}
+          onChange={(e) => setRenameValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commitRename((e.target as HTMLInputElement).value);
+            if (e.key === 'Escape') setIsRenaming(false);
+          }}
+          onBlur={(e) => commitRename(e.currentTarget.value)}
+          style={{
+            width: '100%', fontSize: 12, padding: '4px 8px',
+            border: '1px solid var(--c-fg-muted)',
+            borderRadius: 6, outline: 'none',
+            background: 'var(--c-surface)', color: 'var(--c-fg)',
+            boxSizing: 'border-box',
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (confirmDelete) {
+    return (
+      <div style={{
+        padding: '6px 10px', display: 'flex', alignItems: 'center', gap: 6,
+        background: 'var(--c-elevated)', borderRadius: 8, margin: '2px 4px',
+      }}>
+        <span style={{ flex: 1, fontSize: 11, color: 'var(--c-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {t('fileTree.deletePrompt', { name })}
+        </span>
+        <button
+          onClick={(e) => { e.stopPropagation(); onDelete(); }}
+          style={{
+            fontSize: 11, padding: '2px 8px', flexShrink: 0,
+            background: 'var(--c-fg)', color: 'var(--c-surface)',
+            border: 'none', borderRadius: 5, cursor: 'pointer',
+          }}
+        >{t('fileTree.yes')}</button>
+        <button
+          onClick={(e) => { e.stopPropagation(); setConfirmDelete(false); }}
+          style={{
+            fontSize: 11, padding: '2px 8px', flexShrink: 0,
+            background: 'var(--c-elevated)', color: 'var(--c-fg-muted)',
+            border: '1px solid var(--c-border)', borderRadius: 5, cursor: 'pointer',
+          }}
+        >{t('fileTree.no')}</button>
+      </div>
+    );
+  }
+
   return (
-  <div
-    className="ft-item-row"
-    data-selected={isSelected ? 'true' : 'false'}
-    style={{
-      width: 'calc(100% - 8px)',
-      margin: '1px 4px',
-      display: 'flex',
-      alignItems: 'center',
-      gap: 4,
-      padding: '0 4px',
-      borderRadius: 8,
-      background: isSelected ? selectedRowBackground : 'transparent',
-      transition: 'background .12s ease',
-    }}
-    title={path}
-  >
-    <button
-      type="button"
-      onClick={onToggle}
+    <div
+      ref={itemRef}
+      className="ft-item-row"
+      data-selected={isSelected ? 'true' : 'false'}
       style={{
+        width: 'calc(100% - 8px)',
+        margin: '1px 4px',
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'center',
-        width: 20,
-        height: 28,
-        flexShrink: 0,
-        border: 'none',
-        background: 'transparent',
-        cursor: 'pointer',
-        color: 'var(--c-fg-subtle)',
+        gap: 4,
+        padding: '0 4px',
+        borderRadius: 8,
+        background: isSelected ? selectedRowBackground : 'transparent',
+        transition: 'background .12s ease',
+        position: 'relative',
       }}
-      aria-label={expanded ? 'Collapse folder' : 'Expand folder'}
+      title={path}
     >
-      <svg
-        width="11"
-        height="11"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+      <button
+        type="button"
+        onClick={onToggle}
         style={{
-          transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
-          transition: 'transform .12s ease',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: 20,
+          height: 28,
+          flexShrink: 0,
+          border: 'none',
+          background: 'transparent',
+          cursor: 'pointer',
+          color: 'var(--c-fg-subtle)',
         }}
+        aria-label={expanded ? 'Collapse folder' : 'Expand folder'}
       >
-        <path d="m9 18 6-6-6-6" />
-      </svg>
-    </button>
-    <button
-      type="button"
-      onClick={onSelect}
-      style={{
-        flex: 1,
-        minWidth: 0,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6,
-        padding: '6px 10px 6px 0',
-        paddingLeft: depth * 16,
-        border: 'none',
-        background: 'transparent',
-        color: 'var(--c-fg)',
-        textAlign: 'left',
-        cursor: 'pointer',
-      }}
-    >
-      <svg width="13" height="13" viewBox="0 0 20 20" fill={isSelected ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)'} style={{ flexShrink: 0 }}>
-        <path d="M2 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/>
-      </svg>
-      <span
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{
+            transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
+            transition: 'transform .12s ease',
+          }}
+        >
+          <path d="m9 18 6-6-6-6" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        onClick={onSelect}
         style={{
+          flex: 1,
           minWidth: 0,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          fontSize: 12.5,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '6px 10px 6px 0',
+          paddingLeft: depth * 16,
+          border: 'none',
+          background: 'transparent',
           color: 'var(--c-fg)',
-          fontWeight: isSelected ? 600 : 400,
+          textAlign: 'left',
+          cursor: 'pointer',
         }}
       >
-        {name}
-      </span>
-    </button>
-  </div>
+        <svg width="13" height="13" viewBox="0 0 20 20" fill={isSelected ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)'} style={{ flexShrink: 0 }}>
+          <path d="M2 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/>
+        </svg>
+        <span
+          style={{
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: 12.5,
+            color: 'var(--c-fg)',
+            fontWeight: isSelected ? 600 : 400,
+          }}
+        >
+          {name}
+        </span>
+      </button>
+
+      <button
+        className="ft-menu-btn"
+        onClick={(e) => { e.stopPropagation(); setMenuOpen((value) => !value); }}
+        title={t('fileTree.moreActions')}
+        style={{
+          background: 'none', border: 'none', cursor: 'pointer',
+          color: 'var(--c-fg-muted)', padding: '1px 3px', borderRadius: 4,
+          fontSize: 13, lineHeight: 1, flexShrink: 0,
+          opacity: menuOpen ? 1 : undefined,
+        }}
+      >
+        •••
+      </button>
+
+      {menuOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute', right: 4, top: 'calc(100% + 4px)', zIndex: 200,
+            background: 'var(--c-surface)', border: '1px solid var(--c-border)',
+            borderRadius: 10, padding: 4, minWidth: 110,
+            boxShadow: '0 8px 24px var(--c-shadow-sm)',
+          }}
+        >
+          {[
+            { label: t('fileTree.rename'), action: startRename, color: 'var(--c-fg)' },
+            { label: t('fileTree.delete'), action: () => { setMenuOpen(false); setConfirmDelete(true); }, color: '#ef4444' },
+          ].map(({ label, action, color }) => (
+            <button
+              key={label}
+              onClick={action}
+              style={{
+                display: 'block', width: '100%', padding: '7px 12px',
+                fontSize: 12.5, textAlign: 'left', background: 'none',
+                border: 'none', cursor: 'pointer', color, borderRadius: 7,
+                transition: 'background .1s',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--c-elevated)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -473,7 +631,7 @@ const UnlinkIcon = () => (
 export const FileTree: React.FC<FileTreeProps> = ({
   dirHandle, files, folders, activeFile, permState,
   isLoading, error,
-  onBind, onUnbind, onOpenFile, onCreateFile, onCreateFolder, onDeleteFile, onRenameFile, onRequestPermission,
+  onBind, onUnbind, onOpenFile, onCreateFile, onCreateFolder, onDeleteFile, onRenameFile, onDeleteFolder, onRenameFolder, onRequestPermission,
 }) => {
   const { t } = useI18n();
   const fileListScroll = useAutoHideScrollbar();
@@ -607,6 +765,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 setSelectedFolderPath(node.path);
                 setExpandedFolders((prev) => new Set(prev).add(node.path));
               }}
+              onDelete={() => onDeleteFolder(node.path)}
+              onRename={(newName) => onRenameFolder(node.path, newName)}
             />
             {expanded ? renderTreeNodes(node.children, depth + 1) : null}
           </React.Fragment>
