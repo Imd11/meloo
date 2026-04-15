@@ -210,6 +210,66 @@ const getFallbackTableCellContext = (root: HTMLElement): TableCellContext | null
   return row && cell instanceof HTMLTableCellElement ? buildTableCellContext(table, row, cell) : null;
 };
 
+const distanceToRectAxis = (value: number, start: number, end: number): number => {
+  if (value < start) return start - value;
+  if (value > end) return value - end;
+  return 0;
+};
+
+const getNearestTableCellFocusTarget = (
+  root: HTMLElement,
+  clientX: number,
+  clientY: number
+): { context: TableCellContext; placement: 'start' | 'end' } | null => {
+  const table = root.querySelector('table');
+  if (!(table instanceof HTMLTableElement)) return null;
+
+  const rows = getTableRows(table);
+  if (rows.length === 0) return null;
+
+  let targetRow: HTMLTableRowElement | null = null;
+  let bestRowDistance = Number.POSITIVE_INFINITY;
+
+  rows.forEach((row) => {
+    const rect = row.getBoundingClientRect();
+    const distance = distanceToRectAxis(clientY, rect.top, rect.bottom);
+    if (distance < bestRowDistance) {
+      bestRowDistance = distance;
+      targetRow = row;
+    }
+  });
+
+  if (!targetRow) return null;
+
+  const cells = Array.from(targetRow.cells).filter(
+    (cell): cell is HTMLTableCellElement => cell instanceof HTMLTableCellElement
+  );
+  if (cells.length === 0) return null;
+
+  let targetCell: HTMLTableCellElement | null = null;
+  let bestCellDistance = Number.POSITIVE_INFINITY;
+
+  cells.forEach((cell) => {
+    const rect = cell.getBoundingClientRect();
+    const distance = distanceToRectAxis(clientX, rect.left, rect.right);
+    if (distance < bestCellDistance) {
+      bestCellDistance = distance;
+      targetCell = cell;
+    }
+  });
+
+  if (!targetCell) return null;
+
+  const context = buildTableCellContext(table, targetRow, targetCell);
+  if (!context) return null;
+
+  const cellRect = targetCell.getBoundingClientRect();
+  return {
+    context,
+    placement: clientX <= cellRect.left + cellRect.width / 2 ? 'start' : 'end',
+  };
+};
+
 const serializeTableElementToMarkdown = (
   table: HTMLTableElement,
   service: TurndownService
@@ -1205,6 +1265,26 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
     (block.type === 'task-list' && block.items.every((item) => item.text.trim().length === 0)) ||
     (block.type === 'code-block' && block.code.trim().length === 0);
 
+  const handleTablePointerDown = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (block.type !== 'table') return;
+    const root = contentRef.current;
+    if (!root) return;
+
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('th, td')) return;
+
+    const focusTarget = getNearestTableCellFocusTarget(root, event.clientX, event.clientY);
+    if (!focusTarget) return;
+
+    event.preventDefault();
+    focusTableCell(
+      root,
+      focusTarget.context.rowIndex,
+      focusTarget.context.columnIndex,
+      focusTarget.placement
+    );
+  };
+
   return (
     <div
       data-block-id={block.id}
@@ -1458,6 +1538,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
               contentRef.current = node;
               registerRef(block.id, node);
             }}
+            onMouseDown={handleTablePointerDown}
             className={block.type === 'raw-markdown' && !rendersRawImagePreview ? '' : 'cs-md'}
             data-block-id={block.id}
             data-block-content="true"
