@@ -741,6 +741,95 @@ const focusTableCell = (
   }
 };
 
+const getDirectChildWithinRoot = (root: HTMLElement, node: Node): Node | null => {
+  let current: Node | null = node;
+  while (current && current.parentNode !== root) {
+    current = current.parentNode;
+  }
+  return current?.parentNode === root ? current : null;
+};
+
+const getTableEdgeFocusTarget = (
+  root: HTMLElement,
+  placement: 'start' | 'end'
+): { context: TableCellContext; placement: 'start' | 'end' } | null => {
+  const table = root.querySelector('table');
+  if (!(table instanceof HTMLTableElement)) return null;
+
+  const rows = getTableRows(table);
+  const row = placement === 'start' ? rows[0] : rows[rows.length - 1];
+  if (!(row instanceof HTMLTableRowElement)) return null;
+
+  const cells = Array.from(row.cells).filter(
+    (cell): cell is HTMLTableCellElement => cell instanceof HTMLTableCellElement
+  );
+  const cell = placement === 'start' ? cells[0] : cells[cells.length - 1];
+  if (!(cell instanceof HTMLTableCellElement)) return null;
+
+  const context = buildTableCellContext(table, row, cell);
+  return context ? { context, placement } : null;
+};
+
+const getTableGapSelectionPlacement = (root: HTMLElement): 'start' | 'end' | null => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  const anchorNode = selection.anchorNode;
+  if (!anchorNode || !root.contains(anchorNode)) return null;
+
+  const anchorElement = anchorNode instanceof HTMLElement ? anchorNode : anchorNode.parentElement;
+  if (anchorElement?.closest('th, td')) {
+    return null;
+  }
+
+  const table = root.querySelector('table');
+  if (!(table instanceof HTMLTableElement)) return null;
+
+  const children = Array.from(root.childNodes);
+  const tableIndex = children.indexOf(table);
+  if (tableIndex < 0) return null;
+
+  if (anchorNode === root) {
+    return selection.anchorOffset <= tableIndex ? 'start' : 'end';
+  }
+
+  const directChild = getDirectChildWithinRoot(root, anchorNode);
+  if (!directChild) return null;
+
+  if (directChild === table) {
+    return 'start';
+  }
+
+  const directIndex = children.indexOf(directChild);
+  if (directIndex < 0) return null;
+  return directIndex < tableIndex ? 'start' : 'end';
+};
+
+const normalizeTableGapSelection = (
+  root: HTMLElement,
+  pointer?: { clientX: number; clientY: number }
+): boolean => {
+  if (getTableCellContext(root)) return false;
+
+  const pointerTarget =
+    pointer ? getNearestTableCellFocusTarget(root, pointer.clientX, pointer.clientY) : null;
+  const selectionPlacement = getTableGapSelectionPlacement(root);
+  const fallbackTarget = selectionPlacement
+    ? getTableEdgeFocusTarget(root, selectionPlacement)
+    : null;
+  const target = pointerTarget ?? fallbackTarget;
+
+  if (!target) return false;
+
+  focusTableCell(
+    root,
+    target.context.rowIndex,
+    target.context.columnIndex,
+    target.placement
+  );
+  return true;
+};
+
 const createEmptyTableCell = (tagName: 'th' | 'td'): HTMLTableCellElement => {
   const cell = document.createElement(tagName);
   cell.textContent = '';
@@ -1273,16 +1362,20 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
     const target = event.target as HTMLElement | null;
     if (target?.closest('th, td')) return;
 
-    const focusTarget = getNearestTableCellFocusTarget(root, event.clientX, event.clientY);
-    if (!focusTarget) return;
+    event.preventDefault();
+    normalizeTableGapSelection(root, { clientX: event.clientX, clientY: event.clientY });
+  };
+
+  const handleTableClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (block.type !== 'table') return;
+    const root = contentRef.current;
+    if (!root) return;
+
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('th, td')) return;
 
     event.preventDefault();
-    focusTableCell(
-      root,
-      focusTarget.context.rowIndex,
-      focusTarget.context.columnIndex,
-      focusTarget.placement
-    );
+    normalizeTableGapSelection(root, { clientX: event.clientX, clientY: event.clientY });
   };
 
   return (
@@ -1539,6 +1632,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
               registerRef(block.id, node);
             }}
             onMouseDown={handleTablePointerDown}
+            onClick={handleTableClick}
             className={block.type === 'raw-markdown' && !rendersRawImagePreview ? '' : 'cs-md'}
             data-block-id={block.id}
             data-block-content="true"
@@ -3362,6 +3456,8 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         if (!rootRef.current) return;
         const nativeEvent = event.nativeEvent as InputEvent | undefined;
         const inputType = nativeEvent?.inputType ?? '';
+        const selection = window.getSelection();
+        const selectionBlockId = getBlockIdFromNode(selection?.anchorNode ?? null);
 
         if (inputType === 'historyUndo') {
           event.preventDefault();
@@ -3373,6 +3469,36 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           event.preventDefault();
           performRedo();
           return;
+        }
+
+        if (selectionBlockId) {
+          const selectionBlock = blocksRef.current.find((block) => block.id === selectionBlockId);
+          const selectionNode = blockRefs.current.get(selectionBlockId);
+          if (selectionBlock?.type === 'table' && selectionNode && normalizeTableGapSelection(selectionNode)) {
+            const isDeletion = inputType.startsWith('delete');
+            const isTextReplacement =
+              inputType === 'insertText' ||
+              inputType === 'insertCompositionText' ||
+              inputType === 'insertFromComposition' ||
+              inputType === 'insertReplacementText';
+
+            if (isDeletion || isTextReplacement) {
+              event.preventDefault();
+              shouldSyncRootFromNextInputRef.current = false;
+              setActiveEditingBlockId(selectionBlockId);
+
+              if (isTextReplacement) {
+                const insertedText = nativeEvent?.data ?? '';
+                if (insertedText) {
+                  insertPlainTextAtSelection(insertedText);
+                  requestAnimationFrame(() => {
+                    syncBlockFromDom(selectionBlockId);
+                  });
+                }
+              }
+              return;
+            }
+          }
         }
 
         const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
