@@ -805,6 +805,36 @@ const getTableGapSelectionPlacement = (root: HTMLElement): 'start' | 'end' | nul
   return directIndex < tableIndex ? 'start' : 'end';
 };
 
+const getSelectionReferencePoint = (
+  root: HTMLElement
+): { clientX: number; clientY: number } | null => {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return null;
+
+  let range: Range;
+  try {
+    range = selection.getRangeAt(0);
+  } catch {
+    return null;
+  }
+
+  if (!root.contains(range.startContainer)) return null;
+
+  const rect =
+    range.getClientRects()[0] ??
+    ((): DOMRect | null => {
+      const boundingRect = range.getBoundingClientRect();
+      return boundingRect.width || boundingRect.height ? boundingRect : null;
+    })();
+
+  if (!rect) return null;
+
+  return {
+    clientX: rect.left + rect.width / 2,
+    clientY: rect.top + rect.height / 2,
+  };
+};
+
 const normalizeTableGapSelection = (
   root: HTMLElement,
   pointer?: { clientX: number; clientY: number }
@@ -812,7 +842,14 @@ const normalizeTableGapSelection = (
   if (getTableCellContext(root)) return false;
 
   const pointerTarget =
-    pointer ? getNearestTableCellFocusTarget(root, pointer.clientX, pointer.clientY) : null;
+    pointer
+      ? getNearestTableCellFocusTarget(root, pointer.clientX, pointer.clientY)
+      : (() => {
+          const selectionPoint = getSelectionReferencePoint(root);
+          return selectionPoint
+            ? getNearestTableCellFocusTarget(root, selectionPoint.clientX, selectionPoint.clientY)
+            : null;
+        })();
   const selectionPlacement = getTableGapSelectionPlacement(root);
   const fallbackTarget = selectionPlacement
     ? getTableEdgeFocusTarget(root, selectionPlacement)
@@ -1967,6 +2004,38 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
     setActiveEditingBlockId(getBlockIdFromNode(anchorNode));
   }, []);
+
+  const normalizeActiveTableGapSelection = useCallback((): boolean => {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || !rootRef.current) {
+      return false;
+    }
+
+    const anchorNode = selection.anchorNode;
+    const focusNode = selection.focusNode;
+    if (
+      !anchorNode ||
+      !focusNode ||
+      !rootRef.current.contains(anchorNode) ||
+      !rootRef.current.contains(focusNode)
+    ) {
+      return false;
+    }
+
+    const blockId =
+      getBlockIdFromNode(anchorNode) ??
+      getBlockIdFromNode(focusNode) ??
+      activeEditingBlockId;
+    if (!blockId) return false;
+
+    const block = blocksRef.current.find((item) => item.id === blockId);
+    const node = blockRefs.current.get(blockId);
+    if (!block || block.type !== 'table' || !node) {
+      return false;
+    }
+
+    return normalizeTableGapSelection(node);
+  }, [activeEditingBlockId]);
 
   function getCurrentSelectionSnapshot(): PendingFocusTarget | null {
     const root = rootRef.current;
@@ -3341,6 +3410,10 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           lastSelectionRangeRef.current = null;
         }
       }
+      if (normalizeActiveTableGapSelection()) {
+        hideInlineBubble();
+        return;
+      }
       if (selectionInProgressRef.current) {
         hideInlineBubble();
         return;
@@ -3373,7 +3446,13 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       if (!selectionInProgressRef.current) return;
       selectionInProgressRef.current = false;
       setIsPointerSelecting(false);
-      requestAnimationFrame(() => scheduleInlineBubbleFromSelection());
+      requestAnimationFrame(() => {
+        if (normalizeActiveTableGapSelection()) {
+          hideInlineBubble();
+          return;
+        }
+        scheduleInlineBubbleFromSelection();
+      });
     };
 
     document.addEventListener('mousedown', handleMouseDown, true);
@@ -3384,7 +3463,12 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       document.removeEventListener('mouseup', handleMouseUp, true);
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
-  }, [hideInlineBubble, scheduleInlineBubbleFromSelection, updateActiveEditingBlockFromSelection]);
+  }, [
+    hideInlineBubble,
+    normalizeActiveTableGapSelection,
+    scheduleInlineBubbleFromSelection,
+    updateActiveEditingBlockFromSelection,
+  ]);
 
   useEffect(() => {
     return () => {
