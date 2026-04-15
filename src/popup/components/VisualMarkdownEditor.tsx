@@ -867,6 +867,21 @@ const normalizeTableGapSelection = (
   return true;
 };
 
+const getRenderedTableElement = (root: HTMLElement): HTMLTableElement | null => {
+  const table = root.querySelector('table');
+  return table instanceof HTMLTableElement ? table : null;
+};
+
+const isPointBelowRenderedTable = (
+  root: HTMLElement,
+  clientY: number
+): boolean => {
+  const table = getRenderedTableElement(root);
+  if (!table) return false;
+
+  return clientY > table.getBoundingClientRect().bottom;
+};
+
 const createEmptyTableCell = (tagName: 'th' | 'td'): HTMLTableCellElement => {
   const cell = document.createElement(tagName);
   cell.textContent = '';
@@ -1307,6 +1322,7 @@ interface EditableBlockProps {
   onForcedSyncComplete: (blockId: string) => void;
   onHoverChange: (blockId: string | null) => void;
   onTableAction: (blockId: string, action: TableAction) => void;
+  onInsertParagraphAfter: (blockId: string) => void;
   registerRef: (blockId: string, node: HTMLDivElement | null) => void;
 }
 
@@ -1324,10 +1340,12 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   onForcedSyncComplete,
   onHoverChange,
   onTableAction,
+  onInsertParagraphAfter,
   registerRef,
 }) => {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const copyResetTimerRef = useRef<number | null>(null);
+  const handledTableGapPointerRef = useRef<'normalize' | 'insert-after' | null>(null);
   const [isHandleHovered, setIsHandleHovered] = useState(false);
   const [isCodeBlockHovered, setIsCodeBlockHovered] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -1400,11 +1418,24 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
     if (target?.closest('th, td')) return;
 
     event.preventDefault();
+    event.stopPropagation();
+    if (isPointBelowRenderedTable(root, event.clientY)) {
+      handledTableGapPointerRef.current = 'insert-after';
+      onInsertParagraphAfter(block.id);
+      return;
+    }
+    handledTableGapPointerRef.current = 'normalize';
     normalizeTableGapSelection(root, { clientX: event.clientX, clientY: event.clientY });
   };
 
   const handleTableClick = (event: React.MouseEvent<HTMLDivElement>): void => {
     if (block.type !== 'table') return;
+    if (handledTableGapPointerRef.current) {
+      handledTableGapPointerRef.current = null;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const root = contentRef.current;
     if (!root) return;
 
@@ -2024,8 +2055,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
     const blockId =
       getBlockIdFromNode(anchorNode) ??
-      getBlockIdFromNode(focusNode) ??
-      activeEditingBlockId;
+      getBlockIdFromNode(focusNode);
     if (!blockId) return false;
 
     const block = blocksRef.current.find((item) => item.id === blockId);
@@ -2034,8 +2064,59 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       return false;
     }
 
+    if (!node.contains(anchorNode) && !node.contains(focusNode)) {
+      return false;
+    }
+
     return normalizeTableGapSelection(node);
-  }, [activeEditingBlockId]);
+  }, []);
+
+  const insertParagraphAfterBlock = useCallback((blockId: string) => {
+    const index = blocksRef.current.findIndex((block) => block.id === blockId);
+    if (index < 0) return false;
+
+    const nextBlock: MarkdownBlock = {
+      id: createEditorBlockId(),
+      type: 'paragraph',
+      text: '',
+    };
+    const nextBlocks = [...blocksRef.current];
+    nextBlocks.splice(index + 1, 0, nextBlock);
+    updateBlocksAndFocus(nextBlocks, { blockId: nextBlock.id, placement: 'start' });
+    setActiveEditingBlockId(nextBlock.id);
+    return true;
+  }, [updateBlocksAndFocus]);
+
+  const handleRootPointerDownCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest('[data-md-floating]') ||
+      target?.closest('[data-md-handle="true"]')
+    ) {
+      return;
+    }
+
+    if (target && getBlockIdFromNode(target)) {
+      return;
+    }
+
+    const lastBlock = blocksRef.current[blocksRef.current.length - 1];
+    if (!lastBlock || lastBlock.type !== 'table') {
+      return;
+    }
+
+    const lastNode = blockRefs.current.get(lastBlock.id);
+    if (!lastNode || !isPointBelowRenderedTable(lastNode, event.clientY)) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    insertParagraphAfterBlock(lastBlock.id);
+  }, [insertParagraphAfterBlock]);
 
   function getCurrentSelectionSnapshot(): PendingFocusTarget | null {
     const root = rootRef.current;
@@ -3532,6 +3613,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       contentEditable
       suppressContentEditableWarning
       spellCheck
+      onMouseDownCapture={handleRootPointerDownCapture}
       onFocusCapture={() => updateActiveEditingBlockFromSelection()}
       onBlurCapture={() => {
         requestAnimationFrame(() => updateActiveEditingBlockFromSelection());
@@ -3743,6 +3825,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           onForcedSyncComplete={handleForcedSyncComplete}
           onHoverChange={setHoveredBlockId}
           onTableAction={handleTableAction}
+          onInsertParagraphAfter={insertParagraphAfterBlock}
           registerRef={(blockId, node) => {
             if (node) {
               blockRefs.current.set(blockId, node);
