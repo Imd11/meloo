@@ -130,11 +130,6 @@ const buildTree = (files: FileEntry[], folders: string[]): TreeNode[] => {
   return sortNodes(root.children);
 };
 
-const collectFolderPaths = (nodes: TreeNode[]): string[] =>
-  nodes.flatMap((node) =>
-    node.kind === 'folder' ? [node.path, ...collectFolderPaths(node.children)] : []
-  );
-
 const collectAncestorFolderPaths = (filePath: string): string[] => {
   const parts = filePath.split('/').filter(Boolean);
   const ancestors: string[] = [];
@@ -658,9 +653,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
   }, []);
 
   useEffect(() => {
-    const allFolderPaths = collectFolderPaths(tree);
     setExpandedFolders((prev) => {
-      const validFolderPaths = new Set(allFolderPaths);
+      const validFolderPaths = new Set(folders);
       const next = new Set(
         [...prev].filter((path) => validFolderPaths.has(path))
       );
@@ -684,7 +678,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
       return prev;
     });
-  }, [activeFile, tree]);
+  }, [activeFile, folders]);
 
   useEffect(() => {
     const validFolders = new Set(folders);
@@ -738,6 +732,17 @@ export const FileTree: React.FC<FileTreeProps> = ({
   const folderName = dirHandle?.name ?? '';
   const currentFolderPath = selectedFolderPath || activeFile?.parentPath || '';
   const currentFolderLabel = currentFolderPath ? currentFolderPath.split('/').pop() ?? currentFolderPath : t('fileTree.root');
+  const toggleFolderExpansion = (path: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  };
   const renderTreeNodes = (nodes: TreeNode[], depth = 0): React.ReactNode =>
     nodes.map((node) => {
       if (node.kind === 'folder') {
@@ -750,20 +755,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
               depth={depth}
               expanded={expanded}
               isSelected={selectedFolderPath === node.path}
-              onToggle={() =>
-                setExpandedFolders((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(node.path)) {
-                    next.delete(node.path);
-                  } else {
-                    next.add(node.path);
-                  }
-                  return next;
-                })
-              }
+              onToggle={() => toggleFolderExpansion(node.path)}
               onSelect={() => {
                 setSelectedFolderPath(node.path);
-                setExpandedFolders((prev) => new Set(prev).add(node.path));
+                toggleFolderExpansion(node.path);
               }}
               onDelete={() => onDeleteFolder(node.path)}
               onRename={(newName) => onRenameFolder(node.path, newName)}
