@@ -72,6 +72,11 @@ interface PendingFocusTarget {
   tableColumnIndex?: number;
 }
 
+interface EditorHistoryEntry {
+  blocks: MarkdownBlock[];
+  focus: PendingFocusTarget | null;
+}
+
 const TURN_INTO_OPTIONS: TurnIntoOption[] = [
   { label: 'Text', value: 'paragraph', description: '普通正文段落', aliases: ['text', 'p'] },
   { label: 'Heading 1', value: 'heading-1', description: '一级标题', aliases: ['h1', 'heading1'] },
@@ -290,6 +295,38 @@ const BLOCK_PLACEHOLDER = '输入正文，或者输入 / 调出块命令';
 const FLOATING_MENU_MARGIN = 12;
 const FLOATING_MENU_MAX_HEIGHT = 420;
 const INLINE_BUBBLE_SHOW_DELAY_MS = 50;
+const MAX_UNDO_ENTRIES = 100;
+
+const clonePendingFocusTarget = (value: PendingFocusTarget | null): PendingFocusTarget | null =>
+  value ? { ...value } : null;
+
+const cloneMarkdownBlock = (block: MarkdownBlock): MarkdownBlock => {
+  switch (block.type) {
+    case 'paragraph':
+    case 'blockquote':
+      return { ...block };
+    case 'heading':
+      return { ...block };
+    case 'bulleted-list':
+    case 'numbered-list':
+      return { ...block, items: [...block.items] };
+    case 'task-list':
+      return {
+        ...block,
+        items: block.items.map((item) => ({ ...item })),
+      };
+    case 'code-block':
+      return { ...block };
+    case 'divider':
+      return { ...block };
+    case 'table':
+    case 'raw-markdown':
+      return { ...block };
+  }
+};
+
+const cloneBlocksSnapshot = (blocks: readonly MarkdownBlock[]): MarkdownBlock[] =>
+  blocks.map(cloneMarkdownBlock);
 
 const getHandleTop = (block: MarkdownBlock): number => {
   switch (block.type) {
@@ -1445,11 +1482,14 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const blockRefs = useRef(new Map<string, HTMLDivElement>());
   const lastSelectionRangeRef = useRef<Range | null>(null);
   const lastSerializedRef = useRef(content);
+  const undoStackRef = useRef<EditorHistoryEntry[]>([]);
+  const redoStackRef = useRef<EditorHistoryEntry[]>([]);
   const selectionInProgressRef = useRef(false);
   const inlineBubbleMouseSelectionRef = useRef(false);
   const inlineBubbleShowTimerRef = useRef<number | null>(null);
   const forceSyncBlockIdsRef = useRef<Set<string>>(new Set());
   const shouldSyncRootFromNextInputRef = useRef(false);
+  const isComposingRef = useRef(false);
   const menuScroll = useAutoHideScrollbar();
   const [blocks, setBlocks] = useState<MarkdownBlock[]>(() => ensureBlocksNotEmpty(parseMarkdownToBlocks(content)));
   const blocksRef = useRef(blocks);
@@ -1478,10 +1518,15 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     const nextBlocks = ensureBlocksNotEmpty(parseMarkdownToBlocks(content));
     lastSerializedRef.current = content;
     blocksRef.current = nextBlocks;
+    resetHistoryState(nextBlocks);
     forceSyncBlockIdsRef.current = new Set(nextBlocks.map((block) => block.id));
     setBlocks(nextBlocks);
     setForceSyncVersion((value) => value + 1);
-  }, [content]);
+    setPendingFocus(null);
+    setActiveEditingBlockId(null);
+    setSlashState(null);
+    setMenuState(null);
+  }, [content, resetHistoryState]);
 
   useEffect(() => {
     if (!menuState) {
@@ -1532,16 +1577,87 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   }, [blocks, pendingFocus]);
 
   const commitBlocks = useCallback(
-    (nextBlocks: MarkdownBlock[]) => {
-      const nextMarkdown = serializeBlocksToMarkdown(nextBlocks);
+    (
+      nextBlocks: MarkdownBlock[],
+      options?: {
+        historyMode?: 'record' | 'skip' | 'reset';
+        focusSnapshot?: PendingFocusTarget | null;
+      }
+    ) => {
+      const historyMode = options?.historyMode ?? 'record';
       const editorBlocks = ensureBlocksNotEmpty(nextBlocks);
+      const nextMarkdown = serializeBlocksToMarkdown(editorBlocks);
+      const currentMarkdown = lastSerializedRef.current;
+
+      if (historyMode === 'record' && nextMarkdown !== currentMarkdown) {
+        const entry: EditorHistoryEntry = {
+          blocks: cloneBlocksSnapshot(blocksRef.current),
+          focus: clonePendingFocusTarget(options?.focusSnapshot ?? getCurrentSelectionSnapshot()),
+        };
+        undoStackRef.current.push(entry);
+        if (undoStackRef.current.length > MAX_UNDO_ENTRIES) {
+          undoStackRef.current.shift();
+        }
+        redoStackRef.current = [];
+      } else if (historyMode === 'reset') {
+        resetHistoryState(editorBlocks);
+      }
+
       blocksRef.current = editorBlocks;
       setBlocks(editorBlocks);
       lastSerializedRef.current = nextMarkdown;
       onChange(nextMarkdown);
     },
-    [onChange]
+    [getCurrentSelectionSnapshot, onChange, resetHistoryState]
   );
+
+  const applyHistoryEntry = useCallback(
+    (entry: EditorHistoryEntry) => {
+      forceSyncBlockIdsRef.current = new Set(entry.blocks.map((block) => block.id));
+      setForceSyncVersion((value) => value + 1);
+      setMenuState(null);
+      setPendingMenuBlockId(null);
+      setSlashState(null);
+      setInlineBubble(null);
+      setInlineBubbleVisible(false);
+      commitBlocks(cloneBlocksSnapshot(entry.blocks), { historyMode: 'skip' });
+      setPendingFocus(clonePendingFocusTarget(entry.focus));
+      setActiveEditingBlockId(entry.focus?.blockId ?? null);
+    },
+    [commitBlocks]
+  );
+
+  const performUndo = useCallback((): boolean => {
+    const previous = undoStackRef.current.pop();
+    if (!previous) return false;
+
+    redoStackRef.current.push({
+      blocks: cloneBlocksSnapshot(blocksRef.current),
+      focus: clonePendingFocusTarget(getCurrentSelectionSnapshot()),
+    });
+    if (redoStackRef.current.length > MAX_UNDO_ENTRIES) {
+      redoStackRef.current.shift();
+    }
+
+    applyHistoryEntry(previous);
+    return true;
+  }, [applyHistoryEntry, getCurrentSelectionSnapshot]);
+
+  const performRedo = useCallback((): boolean => {
+    const next = redoStackRef.current.pop();
+    if (!next) return false;
+
+    undoStackRef.current.push({
+      blocks: cloneBlocksSnapshot(blocksRef.current),
+      focus: clonePendingFocusTarget(getCurrentSelectionSnapshot()),
+    });
+    if (undoStackRef.current.length > MAX_UNDO_ENTRIES) {
+      undoStackRef.current.shift();
+    }
+
+    applyHistoryEntry(next);
+    return true;
+  }, [applyHistoryEntry, getCurrentSelectionSnapshot]);
 
   const requestForcedBlockSync = useCallback((blockIds: string[]) => {
     let changed = false;
@@ -1632,6 +1748,67 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
 
     setActiveEditingBlockId(getBlockIdFromNode(anchorNode));
   }, []);
+
+  function getCurrentSelectionSnapshot(): PendingFocusTarget | null {
+    const root = rootRef.current;
+    if (!root) return null;
+
+    const selection = window.getSelection();
+    const blockId =
+      getBlockIdFromNode(selection?.anchorNode ?? null) ??
+      activeEditingBlockId ??
+      blocksRef.current[blocksRef.current.length - 1]?.id ??
+      null;
+
+    if (!blockId) return null;
+
+    const block = blocksRef.current.find((item) => item.id === blockId);
+    const node = blockRefs.current.get(blockId);
+    if (!block || !node) {
+      return { blockId, placement: 'end' };
+    }
+
+    if (isListLikeBlock(block)) {
+      const context = getListItemContext(node);
+      if (context) {
+        return {
+          blockId,
+          placement: 'start',
+          listItemIndex: context.itemIndex,
+          listItemTextOffset: context.offset,
+        };
+      }
+    }
+
+    if (block.type === 'table') {
+      const context = getTableCellContext(node) ?? getFallbackTableCellContext(node);
+      if (context) {
+        return {
+          blockId,
+          placement: 'start',
+          tableRowIndex: context.rowIndex,
+          tableColumnIndex: context.columnIndex,
+        };
+      }
+    }
+
+    const offsets = getSelectionOffsetsWithin(node);
+    if (offsets) {
+      return {
+        blockId,
+        placement: offsets.start <= 0 ? 'start' : 'end',
+        textOffset: offsets.start,
+      };
+    }
+
+    return { blockId, placement: 'end' };
+  }
+
+  function resetHistoryState(baseBlocks: MarkdownBlock[]): void {
+    void baseBlocks;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+  }
 
   const replaceBlockWithBlocks = useCallback(
     (blockId: string, replacement: MarkdownBlock[]) => {
@@ -2768,7 +2945,17 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       const metaOrCtrl = isMac ? event.metaKey : event.ctrlKey;
       if (!metaOrCtrl) return;
 
-      if (event.key.toLowerCase() === 'b') {
+      if (event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          performRedo();
+        } else {
+          performUndo();
+        }
+      } else if (!isMac && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        performRedo();
+      } else if (event.key.toLowerCase() === 'b') {
         event.preventDefault();
         runInlineAction('bold');
       } else if (event.key.toLowerCase() === 'i') {
@@ -2782,7 +2969,15 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         runInlineAction('strikethrough');
       }
     },
-    [applySlashCommand, requestForcedBlockSync, runInlineAction, slashState, updateBlocksAndFocus]
+    [
+      applySlashCommand,
+      performRedo,
+      performUndo,
+      requestForcedBlockSync,
+      runInlineAction,
+      slashState,
+      updateBlocksAndFocus,
+    ]
   );
 
   useEffect(() => {
@@ -2915,13 +3110,26 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       }}
       onBeforeInput={(event) => {
         if (!rootRef.current) return;
+        const nativeEvent = event.nativeEvent as InputEvent | undefined;
+        const inputType = nativeEvent?.inputType ?? '';
+
+        if (inputType === 'historyUndo') {
+          event.preventDefault();
+          performUndo();
+          return;
+        }
+
+        if (inputType === 'historyRedo') {
+          event.preventDefault();
+          performRedo();
+          return;
+        }
+
         const selectedBlockIds = getSelectedBlockIdsWithinRoot(rootRef.current);
         const shouldSyncWholeEditor = selectedBlockIds.length > 1;
         shouldSyncRootFromNextInputRef.current = shouldSyncWholeEditor;
         if (!shouldSyncWholeEditor) return;
 
-        const nativeEvent = event.nativeEvent as InputEvent | undefined;
-        const inputType = nativeEvent?.inputType ?? '';
         const isDeletion = inputType.startsWith('delete');
         const isTextReplacement =
           inputType === 'insertText' ||
@@ -2947,6 +3155,12 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         shouldSyncRootFromNextInputRef.current = false;
         const target = event.target as Node | null;
         const blockId = getBlockIdFromNode(target);
+        if (isComposingRef.current) {
+          if (blockId) {
+            setActiveEditingBlockId(blockId);
+          }
+          return;
+        }
         if (shouldSyncWholeEditor || !blockId) {
           syncEditorFromRootDom();
           setActiveEditingBlockId(null);
@@ -3027,6 +3241,26 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             syncBlockFromDom(blockId);
           });
         }
+      }}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
+      onCompositionEnd={(event) => {
+        isComposingRef.current = false;
+        const target = event.target as Node | null;
+        const blockId = getBlockIdFromNode(target);
+        if (!blockId) {
+          syncEditorFromRootDom();
+          setActiveEditingBlockId(null);
+          return;
+        }
+
+        setActiveEditingBlockId(blockId);
+        syncBlockFromDom(blockId);
+        const node = blockRefs.current.get(blockId);
+        if (!node) return;
+        const plainText = (node.textContent ?? '').trim();
+        handleMaybeTriggerSlash(blockId, plainText, node.getBoundingClientRect());
       }}
     >
       {blocks.map((block) => (
