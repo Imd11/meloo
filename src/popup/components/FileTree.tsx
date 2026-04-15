@@ -222,10 +222,13 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
 
   if (confirmDelete) {
     return (
-      <div style={{
+      <div
+        ref={itemRef}
+        style={{
         padding: '6px 10px', display: 'flex', alignItems: 'center', gap: 6,
         background: 'var(--c-elevated)', borderRadius: 8, margin: '2px 4px',
-      }}>
+      }}
+      >
         <span style={{ flex: 1, fontSize: 11, color: 'var(--c-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {t('fileTree.deletePrompt', { name: displayName })}
         </span>
@@ -434,10 +437,13 @@ const FolderItem: React.FC<FolderItemProps> = ({
 
   if (confirmDelete) {
     return (
-      <div style={{
+      <div
+        ref={itemRef}
+        style={{
         padding: '6px 10px', display: 'flex', alignItems: 'center', gap: 6,
         background: 'var(--c-elevated)', borderRadius: 8, margin: '2px 4px',
-      }}>
+      }}
+      >
         <span style={{ flex: 1, fontSize: 11, color: 'var(--c-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {t('fileTree.deletePrompt', { name })}
         </span>
