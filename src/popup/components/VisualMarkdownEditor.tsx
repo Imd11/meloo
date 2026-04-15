@@ -30,6 +30,7 @@ type TurnIntoAction =
   | 'numbered-list'
   | 'task-list'
   | 'code-block'
+  | 'table'
   | 'divider';
 
 type InlineAction = 'bold' | 'italic' | 'code' | 'link' | 'strikethrough';
@@ -87,6 +88,7 @@ const TURN_INTO_OPTIONS: TurnIntoOption[] = [
   { label: 'Numbered list', value: 'numbered-list', description: '有序列表', aliases: ['numbered', 'ordered', 'ol'] },
   { label: 'To-do list', value: 'task-list', description: '待办列表', aliases: ['todo', 'task', 'checklist'] },
   { label: 'Code block', value: 'code-block', description: '代码块', aliases: ['code', 'codeblock'] },
+  { label: 'Table', value: 'table', description: '表格', aliases: ['table', 'grid'] },
   { label: 'Divider', value: 'divider', description: '分隔线', aliases: ['divider', 'hr', 'line'] },
 ];
 
@@ -1055,6 +1057,8 @@ const createBlockFromCommand = (block: MarkdownBlock, command: TurnIntoAction): 
         : transformed;
     case 'code-block':
       return transformed.type === 'code-block' ? { ...transformed, code: '' } : transformed;
+    case 'table':
+      return transformed;
     case 'divider':
       return transformed;
     default:
@@ -1083,9 +1087,10 @@ const getTurnIntoActionForBlock = (block: MarkdownBlock | null | undefined): Tur
       return 'task-list';
     case 'code-block':
       return 'code-block';
+    case 'table':
+      return 'table';
     case 'divider':
       return 'divider';
-    case 'table':
     case 'raw-markdown':
       return null;
   }
@@ -2370,11 +2375,18 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       setPendingFocus(
         transformed.type === 'divider'
           ? null
-          : {
+          : transformed.type === 'table'
+            ? {
+                blockId,
+                placement: 'start',
+                tableRowIndex: 1,
+                tableColumnIndex: 0,
+              }
+            : {
               blockId,
               placement: 'start',
               textOffset: offsets?.start ?? 0,
-            }
+              }
       );
     },
     [commitBlocks, requestForcedBlockSync]

@@ -345,6 +345,22 @@ const getBlockPlainText = (block: MarkdownBlock): string => {
   }
 };
 
+const toTableCellMarkdown = (value: string): string =>
+  value
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('<br>')
+    .replace(/\|/g, '\\|');
+
+const createDefaultTableMarkdown = (firstCellValue: string): string =>
+  [
+    '|  |  |',
+    '| --- | --- |',
+    `| ${toTableCellMarkdown(firstCellValue)} |  |`,
+  ].join('\n');
+
 export const transformBlockType = (
   block: MarkdownBlock,
   target:
@@ -357,6 +373,7 @@ export const transformBlockType = (
     | 'numbered-list'
     | 'task-list'
     | 'code-block'
+    | 'table'
     | 'divider'
 ): MarkdownBlock => {
   const plainText = getBlockPlainText(block).trimEnd();
@@ -399,6 +416,10 @@ export const transformBlockType = (
       };
     case 'code-block':
       return { id: block.id, type: 'code-block', code: plainText };
+    case 'table':
+      return block.type === 'table'
+        ? block
+        : createTableBlock(createDefaultTableMarkdown(plainText), block.id);
     case 'divider':
       return { id: block.id, type: 'divider' };
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMarkdownToBlocks, serializeBlocksToMarkdown } from './markdownBlocks';
+import { parseMarkdownToBlocks, serializeBlocksToMarkdown, transformBlockType } from './markdownBlocks';
 
 describe('markdownBlocks', () => {
   it('parses markdown tables into dedicated table blocks', () => {
@@ -31,5 +31,19 @@ describe('markdownBlocks', () => {
     const blocks = parseMarkdownToBlocks(markdown);
 
     expect(serializeBlocksToMarkdown(blocks)).toBe(markdown);
+  });
+
+  it('can turn a text block into a table block', () => {
+    const [block] = parseMarkdownToBlocks('Hello table');
+    const transformed = transformBlockType(block, 'table');
+
+    expect(transformed).toMatchObject({
+      type: 'table',
+      raw: [
+        '|  |  |',
+        '| --- | --- |',
+        '| Hello table |  |',
+      ].join('\n'),
+    });
   });
 });
