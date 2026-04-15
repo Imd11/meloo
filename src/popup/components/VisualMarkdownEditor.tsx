@@ -100,13 +100,6 @@ const INLINE_BUBBLE_ACTIONS: Array<{ label: string; value: InlineAction }> = [
   { label: 'S', value: 'strikethrough' },
 ];
 
-const TABLE_ACTIONS: Array<{ label: string; value: TableAction; title: string }> = [
-  { label: '+行', value: 'add-row', title: '在当前行下方插入一行' },
-  { label: '+列', value: 'add-column', title: '在当前列右侧插入一列' },
-  { label: '-行', value: 'delete-row', title: '删除当前行' },
-  { label: '-列', value: 'delete-column', title: '删除当前列' },
-];
-
 const LOCAL_FILE_PATH_REGEXP =
   /^(?:file:\/\/|\/Users\/|\/Volumes\/|\/private\/|\/home\/|\/mnt\/|[A-Za-z]:[\\/])/i;
 
@@ -1360,56 +1353,6 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
                 )}
               </svg>
             </button>
-          )}
-
-          {block.type === 'table' && (isEditing || isActive || handleVisible) && (
-            <div
-              contentEditable={false}
-              style={{
-                position: 'absolute',
-                top: 8,
-                right: 8,
-                zIndex: 3,
-                display: 'flex',
-                gap: 6,
-                padding: 4,
-                borderRadius: 10,
-                background: 'color-mix(in srgb, var(--c-surface) 90%, transparent)',
-                border: '1px solid var(--c-border-subtle)',
-                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
-              }}
-            >
-              {TABLE_ACTIONS.map((action) => (
-                <button
-                  key={action.value}
-                  type="button"
-                  aria-label={action.title}
-                  title={action.title}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                  }}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onTableAction(block.id, action.value);
-                  }}
-                  style={{
-                    height: 26,
-                    padding: '0 8px',
-                    border: '1px solid var(--c-border-subtle)',
-                    borderRadius: 8,
-                    background: 'var(--c-surface)',
-                    color: 'var(--c-fg)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {action.label}
-                </button>
-              ))}
-            </div>
           )}
 
           {showTableQuickAddControls && (
