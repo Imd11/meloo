@@ -7,6 +7,7 @@ export type MarkdownBlockType =
   | 'task-list'
   | 'code-block'
   | 'divider'
+  | 'table'
   | 'raw-markdown';
 
 export interface BaseBlock {
@@ -55,6 +56,11 @@ export interface DividerBlock extends BaseBlock {
   type: 'divider';
 }
 
+export interface TableBlock extends BaseBlock {
+  type: 'table';
+  raw: string;
+}
+
 export interface RawMarkdownBlock extends BaseBlock {
   type: 'raw-markdown';
   raw: string;
@@ -69,6 +75,7 @@ export type MarkdownBlock =
   | TaskListBlock
   | CodeBlock
   | DividerBlock
+  | TableBlock
   | RawMarkdownBlock;
 
 const createBlockId = (): string =>
@@ -95,6 +102,12 @@ const createParagraphBlock = (text: string, id = createBlockId()): ParagraphBloc
 const createRawBlock = (raw: string, id = createBlockId()): RawMarkdownBlock => ({
   id,
   type: 'raw-markdown',
+  raw,
+});
+
+const createTableBlock = (raw: string, id = createBlockId()): TableBlock => ({
+  id,
+  type: 'table',
   raw,
 });
 
@@ -139,6 +152,8 @@ export const serializeBlockToMarkdown = (block: MarkdownBlock): string => {
       return `\`\`\`${block.language?.trim() ?? ''}\n${block.code.replace(/\n$/, '')}\n\`\`\``;
     case 'divider':
       return '---';
+    case 'table':
+      return block.raw.trimEnd();
     case 'raw-markdown':
       return block.raw.trimEnd();
   }
@@ -202,7 +217,18 @@ export const parseMarkdownToBlocks = (markdown: string): MarkdownBlock[] => {
       continue;
     }
 
-    if (isTableStart(lines, index) || (isHtmlLikeBlock(line) && !isStandaloneImageHtml(line))) {
+    if (isTableStart(lines, index)) {
+      const rawLines: string[] = [line];
+      index += 1;
+      while (index < lines.length && lines[index].trim() !== '') {
+        rawLines.push(lines[index]);
+        index += 1;
+      }
+      blocks.push(createTableBlock(rawLines.join('\n')));
+      continue;
+    }
+
+    if (isHtmlLikeBlock(line) && !isStandaloneImageHtml(line)) {
       const rawLines: string[] = [line];
       index += 1;
       while (index < lines.length && lines[index].trim() !== '') {
@@ -312,6 +338,8 @@ const getBlockPlainText = (block: MarkdownBlock): string => {
       return block.code;
     case 'divider':
       return '';
+    case 'table':
+      return block.raw;
     case 'raw-markdown':
       return block.raw;
   }

@@ -93,6 +93,75 @@ const INLINE_BUBBLE_ACTIONS: Array<{ label: string; value: InlineAction }> = [
 const LOCAL_FILE_PATH_REGEXP =
   /^(?:file:\/\/|\/Users\/|\/Volumes\/|\/private\/|\/home\/|\/mnt\/|[A-Za-z]:[\\/])/i;
 
+const TABLE_ALIGNMENT_TOKENS: Record<'left' | 'center' | 'right', string> = {
+  left: ':---',
+  center: ':---:',
+  right: '---:',
+};
+
+const collapseTableCellMarkdown = (value: string): string =>
+  value
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('<br>')
+    .replace(/\|/g, '\\|');
+
+const getTableCellAlignment = (cell: HTMLTableCellElement | undefined): 'left' | 'center' | 'right' | null => {
+  if (!cell) return null;
+
+  const align = cell.getAttribute('align')?.trim().toLowerCase();
+  if (align === 'left' || align === 'center' || align === 'right') {
+    return align;
+  }
+
+  const inlineAlignment = cell.style.textAlign.trim().toLowerCase();
+  if (inlineAlignment === 'left' || inlineAlignment === 'center' || inlineAlignment === 'right') {
+    return inlineAlignment;
+  }
+
+  return null;
+};
+
+const serializeTableElementToMarkdown = (
+  table: HTMLTableElement,
+  service: TurndownService
+): string => {
+  const rows = Array.from(table.rows).filter((row) => row.closest('table') === table);
+  if (rows.length === 0) return '';
+
+  const headerRow =
+    Array.from(table.tHead?.rows ?? []).find((row) => row.closest('table') === table) ?? rows[0];
+  const bodyRows = rows.filter((row) => row !== headerRow);
+  const rowCells = rows.map((row) => Array.from(row.cells));
+  const columnCount = Math.max(...rowCells.map((cells) => cells.length));
+
+  const serializeRow = (row: HTMLTableRowElement): string[] => {
+    const serialized = Array.from(row.cells).map((cell) =>
+      collapseTableCellMarkdown(service.turndown(cell.innerHTML).trim())
+    );
+    while (serialized.length < columnCount) {
+      serialized.push('');
+    }
+    return serialized;
+  };
+
+  const headerCells = serializeRow(headerRow);
+  const headerSourceCells = Array.from(headerRow.cells);
+  const dividerCells = Array.from({ length: columnCount }, (_value, index) => {
+    const alignment = getTableCellAlignment(headerSourceCells[index]);
+    return alignment ? TABLE_ALIGNMENT_TOKENS[alignment] : '---';
+  });
+  const bodyLines = bodyRows.map((row) => `| ${serializeRow(row).join(' | ')} |`);
+
+  return [
+    `| ${headerCells.join(' | ')} |`,
+    `| ${dividerCells.join(' | ')} |`,
+    ...bodyLines,
+  ].join('\n');
+};
+
 const configureTurndownService = (service: TurndownService): TurndownService => {
   service.addRule('preserve-local-image-html', {
     filter: (node) => {
@@ -101,6 +170,15 @@ const configureTurndownService = (service: TurndownService): TurndownService => 
       return node.hasAttribute('style') || LOCAL_FILE_PATH_REGEXP.test(source);
     },
     replacement: (_content, node) => (node instanceof HTMLElement ? node.outerHTML : ''),
+  });
+
+  service.addRule('table-to-gfm', {
+    filter: (node) => node instanceof HTMLTableElement,
+    replacement: (_content, node) => {
+      if (!(node instanceof HTMLTableElement)) return '';
+      const markdown = serializeTableElementToMarkdown(node, service);
+      return markdown ? `\n\n${markdown}\n\n` : '';
+    },
   });
 
   return service;
@@ -134,6 +212,7 @@ const getHandleTop = (block: MarkdownBlock): number => {
     case 'heading':
       return 5;
     case 'code-block':
+    case 'table':
     case 'raw-markdown':
       return 10;
     default:
@@ -453,6 +532,7 @@ const looksLikeMarkdownPaste = (text: string): boolean => {
     /^[-*+]\s+/.test(normalized) ||
     /^\d+\.\s+/.test(normalized) ||
     /^[-*+]\s+\[( |x|X)\]\s+/m.test(normalized) ||
+    /^.*\|.*\n\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*$/m.test(normalized) ||
     /^(```|~~~)/m.test(normalized) ||
     /^\s*(-{3,}|\*{3,}|_{3,})\s*$/m.test(normalized) ||
     normalized.includes('\n\n')
@@ -806,6 +886,7 @@ const getTurnIntoActionForBlock = (block: MarkdownBlock | null | undefined): Tur
       return 'code-block';
     case 'divider':
       return 'divider';
+    case 'table':
     case 'raw-markdown':
       return null;
   }
