@@ -2507,6 +2507,11 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       const currentIndex = blocksRef.current.findIndex((item) => item.id === blockId);
       const currentBlock = currentIndex >= 0 ? blocksRef.current[currentIndex] : null;
       const node = blockRefs.current.get(blockId);
+      const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+      const nextBlock =
+        currentIndex >= 0 && currentIndex < blocksRef.current.length - 1
+          ? blocksRef.current[currentIndex + 1]
+          : null;
 
       if (
         currentBlock &&
@@ -2900,7 +2905,12 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         isTextEditableBlock(currentBlock)
       ) {
         const offsets = getSelectionOffsetsWithin(node);
-        const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+        const currentPlainText = node.textContent ?? '';
+
+        if (offsets && offsets.collapsed && offsets.start === 0 && offsets.end === 0 && !previousBlock) {
+          event.preventDefault();
+          return;
+        }
 
         if (offsets && offsets.collapsed && offsets.start === 0 && offsets.end === 0) {
           const currentValue = getTextEditableValue(currentBlock);
@@ -2970,6 +2980,30 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           }
 
           setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+          return;
+        }
+      }
+
+      if (
+        event.key === 'Delete' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        currentBlock &&
+        node &&
+        isTextEditableBlock(currentBlock)
+      ) {
+        const offsets = getSelectionOffsetsWithin(node);
+        const currentPlainText = node.textContent ?? '';
+
+        if (
+          offsets &&
+          offsets.collapsed &&
+          offsets.start === currentPlainText.length &&
+          offsets.end === currentPlainText.length &&
+          !nextBlock
+        ) {
+          event.preventDefault();
           return;
         }
       }
