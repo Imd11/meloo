@@ -606,7 +606,8 @@ const focusTableCell = (
   root: HTMLElement,
   rowIndex: number,
   columnIndex: number,
-  placement: 'start' | 'end'
+  placement: 'start' | 'end',
+  textOffset?: number
 ): void => {
   const table = root.querySelector('table');
   if (!(table instanceof HTMLTableElement)) {
@@ -647,7 +648,24 @@ const focusTableCell = (
   }
 
   const range = document.createRange();
-  if (textNodes.length > 0) {
+  if (textNodes.length > 0 && typeof textOffset === 'number') {
+    let remaining = Math.max(0, textOffset);
+    let targetNode = textNodes[textNodes.length - 1];
+    let targetOffset = targetNode.textContent?.length ?? 0;
+
+    for (const textNode of textNodes) {
+      const length = textNode.textContent?.length ?? 0;
+      if (remaining <= length) {
+        targetNode = textNode;
+        targetOffset = remaining;
+        break;
+      }
+      remaining -= length;
+    }
+
+    range.setStart(targetNode, targetOffset);
+    range.collapse(true);
+  } else if (textNodes.length > 0) {
     const target = placement === 'start' ? textNodes[0] : textNodes[textNodes.length - 1];
     range.setStart(target, placement === 'start' ? 0 : target.textContent?.length ?? 0);
     range.collapse(true);
@@ -1590,7 +1608,8 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
           node,
           pendingFocus.tableRowIndex,
           pendingFocus.tableColumnIndex,
-          pendingFocus.placement
+          pendingFocus.placement,
+          pendingFocus.textOffset
         );
       } else if (typeof pendingFocus.textOffset === 'number') {
         focusTextOffset(node, pendingFocus.textOffset);
@@ -1808,9 +1827,11 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     if (block.type === 'table') {
       const context = getTableCellContext(node) ?? getFallbackTableCellContext(node);
       if (context) {
+        const offsets = getSelectionOffsetsWithin(context.cell);
         return {
           blockId,
-          placement: 'start',
+          placement: offsets && offsets.start <= 0 ? 'start' : 'end',
+          textOffset: offsets?.start,
           tableRowIndex: context.rowIndex,
           tableColumnIndex: context.columnIndex,
         };
@@ -2524,30 +2545,81 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         const activeContext = getTableCellContext(node);
         if (activeContext && !event.shiftKey) {
           const offsets = getSelectionOffsetsWithin(activeContext.cell);
+          const collapsedOffsets = offsets && offsets.collapsed ? offsets : null;
           const currentPlainText = activeContext.cell.textContent ?? '';
           const atCellStart =
-            !!offsets &&
-            offsets.collapsed &&
-            offsets.start === 0 &&
-            offsets.end === 0;
+            !!collapsedOffsets &&
+            collapsedOffsets.start === 0 &&
+            collapsedOffsets.end === 0;
           const atCellEnd =
-            !!offsets &&
-            offsets.collapsed &&
-            offsets.start === currentPlainText.length &&
-            offsets.end === currentPlainText.length;
+            !!collapsedOffsets &&
+            collapsedOffsets.start === currentPlainText.length &&
+            collapsedOffsets.end === currentPlainText.length;
 
-          if (
-            (event.key === 'ArrowLeft' && atCellStart && activeContext.columnIndex === 0) ||
-            (event.key === 'ArrowUp' && offsets?.collapsed && activeContext.rowIndex === 0) ||
-            (
-              event.key === 'ArrowRight' &&
-              atCellEnd &&
-              activeContext.columnIndex >= activeContext.row.cells.length - 1
-            ) ||
-            (event.key === 'ArrowDown' && offsets?.collapsed && activeContext.rowIndex >= activeContext.rowCount - 1)
-          ) {
-            event.preventDefault();
-            return;
+          if (collapsedOffsets) {
+            if (event.key === 'ArrowLeft' && atCellStart) {
+              event.preventDefault();
+              if (activeContext.columnIndex > 0) {
+                setPendingFocus({
+                  blockId,
+                  placement: 'end',
+                  tableRowIndex: activeContext.rowIndex,
+                  tableColumnIndex: activeContext.columnIndex - 1,
+                });
+              }
+              return;
+            }
+
+            if (event.key === 'ArrowRight' && atCellEnd) {
+              event.preventDefault();
+              if (activeContext.columnIndex < activeContext.row.cells.length - 1) {
+                setPendingFocus({
+                  blockId,
+                  placement: 'start',
+                  tableRowIndex: activeContext.rowIndex,
+                  tableColumnIndex: activeContext.columnIndex + 1,
+                });
+              }
+              return;
+            }
+
+            if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (activeContext.rowIndex > 0) {
+                const rows = getTableRows(activeContext.table);
+                const previousRow = rows[activeContext.rowIndex - 1];
+                setPendingFocus({
+                  blockId,
+                  placement: collapsedOffsets.start <= 0 ? 'start' : 'end',
+                  textOffset: collapsedOffsets.start,
+                  tableRowIndex: activeContext.rowIndex - 1,
+                  tableColumnIndex: Math.min(
+                    activeContext.columnIndex,
+                    Math.max(0, (previousRow?.cells.length ?? 1) - 1)
+                  ),
+                });
+              }
+              return;
+            }
+
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              if (activeContext.rowIndex < activeContext.rowCount - 1) {
+                const rows = getTableRows(activeContext.table);
+                const nextRow = rows[activeContext.rowIndex + 1];
+                setPendingFocus({
+                  blockId,
+                  placement: collapsedOffsets.start <= 0 ? 'start' : 'end',
+                  textOffset: collapsedOffsets.start,
+                  tableRowIndex: activeContext.rowIndex + 1,
+                  tableColumnIndex: Math.min(
+                    activeContext.columnIndex,
+                    Math.max(0, (nextRow?.cells.length ?? 1) - 1)
+                  ),
+                });
+              }
+              return;
+            }
           }
         }
 
