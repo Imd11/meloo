@@ -2517,59 +2517,111 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
         currentBlock &&
         node &&
         currentBlock.type === 'table' &&
-        event.key === 'Tab' &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey
       ) {
-        const context = getTableCellContext(node) ?? getFallbackTableCellContext(node);
-        if (context) {
-          event.preventDefault();
+        const activeContext = getTableCellContext(node);
+        if (activeContext && !event.shiftKey) {
+          const offsets = getSelectionOffsetsWithin(activeContext.cell);
+          const currentPlainText = activeContext.cell.textContent ?? '';
+          const atCellStart =
+            !!offsets &&
+            offsets.collapsed &&
+            offsets.start === 0 &&
+            offsets.end === 0;
+          const atCellEnd =
+            !!offsets &&
+            offsets.collapsed &&
+            offsets.start === currentPlainText.length &&
+            offsets.end === currentPlainText.length;
 
-          if (event.shiftKey) {
-            if (context.columnIndex > 0) {
+          if (
+            (event.key === 'ArrowLeft' && atCellStart && activeContext.columnIndex === 0) ||
+            (event.key === 'ArrowUp' && offsets?.collapsed && activeContext.rowIndex === 0) ||
+            (
+              event.key === 'ArrowRight' &&
+              atCellEnd &&
+              activeContext.columnIndex >= activeContext.row.cells.length - 1
+            ) ||
+            (event.key === 'ArrowDown' && offsets?.collapsed && activeContext.rowIndex >= activeContext.rowCount - 1)
+          ) {
+            event.preventDefault();
+            return;
+          }
+        }
+
+        if (event.key === 'Tab') {
+          const context = activeContext ?? getFallbackTableCellContext(node);
+          if (context) {
+            event.preventDefault();
+
+            if (event.shiftKey) {
+              if (context.columnIndex > 0) {
+                setPendingFocus({
+                  blockId,
+                  placement: 'end',
+                  tableRowIndex: context.rowIndex,
+                  tableColumnIndex: context.columnIndex - 1,
+                });
+                return;
+              }
+
+              if (context.rowIndex > 0) {
+                const rows = getTableRows(context.table);
+                const previousRow = rows[context.rowIndex - 1];
+                setPendingFocus({
+                  blockId,
+                  placement: 'end',
+                  tableRowIndex: context.rowIndex - 1,
+                  tableColumnIndex: Math.max(0, previousRow.cells.length - 1),
+                });
+                return;
+              }
+
+              const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
+              if (previousBlock) {
+                setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+              }
+              return;
+            }
+
+            const isLastCellInRow = context.columnIndex >= context.row.cells.length - 1;
+            const isLastRow = context.rowIndex >= context.rowCount - 1;
+
+            if (!isLastCellInRow) {
               setPendingFocus({
                 blockId,
-                placement: 'end',
+                placement: 'start',
                 tableRowIndex: context.rowIndex,
-                tableColumnIndex: context.columnIndex - 1,
+                tableColumnIndex: context.columnIndex + 1,
               });
               return;
             }
 
-            if (context.rowIndex > 0) {
-              const rows = getTableRows(context.table);
-              const previousRow = rows[context.rowIndex - 1];
+            if (!isLastRow) {
               setPendingFocus({
                 blockId,
-                placement: 'end',
-                tableRowIndex: context.rowIndex - 1,
-                tableColumnIndex: Math.max(0, previousRow.cells.length - 1),
+                placement: 'start',
+                tableRowIndex: context.rowIndex + 1,
+                tableColumnIndex: 0,
               });
               return;
             }
 
-            const previousBlock = currentIndex > 0 ? blocksRef.current[currentIndex - 1] : null;
-            if (previousBlock) {
-              setPendingFocus({ blockId: previousBlock.id, placement: 'end' });
+            const newRow = document.createElement('tr');
+            for (let index = 0; index < context.columnCount; index += 1) {
+              newRow.appendChild(createEmptyTableCell('td'));
             }
-            return;
-          }
 
-          const isLastCellInRow = context.columnIndex >= context.row.cells.length - 1;
-          const isLastRow = context.rowIndex >= context.rowCount - 1;
+            if (context.isHeaderRow) {
+              const body = getOrCreateTableBody(context.table);
+              body.insertBefore(newRow, body.firstChild);
+            } else {
+              context.row.insertAdjacentElement('afterend', newRow);
+            }
 
-          if (!isLastCellInRow) {
-            setPendingFocus({
-              blockId,
-              placement: 'start',
-              tableRowIndex: context.rowIndex,
-              tableColumnIndex: context.columnIndex + 1,
-            });
-            return;
-          }
-
-          if (!isLastRow) {
+            syncBlockFromDom(blockId);
             setPendingFocus({
               blockId,
               placement: 'start',
@@ -2578,27 +2630,6 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
             });
             return;
           }
-
-          const newRow = document.createElement('tr');
-          for (let index = 0; index < context.columnCount; index += 1) {
-            newRow.appendChild(createEmptyTableCell('td'));
-          }
-
-          if (context.isHeaderRow) {
-            const body = getOrCreateTableBody(context.table);
-            body.insertBefore(newRow, body.firstChild);
-          } else {
-            context.row.insertAdjacentElement('afterend', newRow);
-          }
-
-          syncBlockFromDom(blockId);
-          setPendingFocus({
-            blockId,
-            placement: 'start',
-            tableRowIndex: context.rowIndex + 1,
-            tableColumnIndex: 0,
-          });
-          return;
         }
       }
 
