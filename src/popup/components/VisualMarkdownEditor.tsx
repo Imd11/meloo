@@ -1131,6 +1131,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const blockMarkdown = useMemo(() => serializeBlockToMarkdown(block), [block]);
   const rendersRawImagePreview = block.type === 'raw-markdown' && isStandaloneImageHtml(block.raw);
+  const showTableQuickAddControls = block.type === 'table' && (isEditing || isActive);
   const blockHtml = useMemo(() => {
     if (block.type === 'raw-markdown' && !rendersRawImagePreview) {
       return '';
@@ -1197,6 +1198,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
         position: 'relative',
         paddingLeft: 26,
         marginBottom: 1,
+        paddingBottom: showTableQuickAddControls ? 20 : 0,
         minHeight: block.type === 'divider' ? 18 : 26,
       }}
     >
@@ -1403,6 +1405,86 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
                 </button>
               ))}
             </div>
+          )}
+
+          {showTableQuickAddControls && (
+            <>
+              <button
+                type="button"
+                aria-label="在当前列右侧插入一列"
+                title="在当前列右侧插入一列"
+                contentEditable={false}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onTableAction(block.id, 'add-column');
+                }}
+                style={{
+                  position: 'absolute',
+                  top: '50%',
+                  right: -18,
+                  zIndex: 3,
+                  display: 'grid',
+                  placeItems: 'center',
+                  width: 34,
+                  height: 34,
+                  border: '1px solid var(--c-border-subtle)',
+                  borderRadius: 10,
+                  background: 'color-mix(in srgb, var(--c-surface) 94%, transparent)',
+                  color: 'var(--c-fg)',
+                  boxShadow: '0 10px 24px rgba(15, 23, 42, 0.12)',
+                  cursor: 'pointer',
+                  transform: 'translateY(-50%)',
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                aria-label="在当前行下方插入一行"
+                title="在当前行下方插入一行"
+                contentEditable={false}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onTableAction(block.id, 'add-row');
+                }}
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  bottom: -18,
+                  zIndex: 3,
+                  display: 'grid',
+                  placeItems: 'center',
+                  width: 34,
+                  height: 34,
+                  border: '1px solid var(--c-border-subtle)',
+                  borderRadius: 10,
+                  background: 'color-mix(in srgb, var(--c-surface) 94%, transparent)',
+                  color: 'var(--c-fg)',
+                  boxShadow: '0 10px 24px rgba(15, 23, 42, 0.12)',
+                  cursor: 'pointer',
+                  transform: 'translateX(-50%)',
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
+                </svg>
+              </button>
+            </>
           )}
 
           <div
