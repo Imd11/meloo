@@ -356,9 +356,10 @@ const toTableCellMarkdown = (value: string): string =>
 
 const createDefaultTableMarkdown = (firstCellValue: string): string =>
   [
-    '|  |  |',
-    '| --- | --- |',
-    `| ${toTableCellMarkdown(firstCellValue)} |  |`,
+    '|  |  |  |',
+    '| --- | --- | --- |',
+    `| ${toTableCellMarkdown(firstCellValue)} |  |  |`,
+    '|  |  |  |',
   ].join('\n');
 
 export const transformBlockType = (

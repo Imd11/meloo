@@ -40,9 +40,10 @@ describe('markdownBlocks', () => {
     expect(transformed).toMatchObject({
       type: 'table',
       raw: [
-        '|  |  |',
-        '| --- | --- |',
-        '| Hello table |  |',
+        '|  |  |  |',
+        '| --- | --- | --- |',
+        '| Hello table |  |  |',
+        '|  |  |  |',
       ].join('\n'),
     });
   });

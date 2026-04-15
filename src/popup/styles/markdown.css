@@ -157,17 +157,19 @@
 .cs-md table {
   border-collapse: collapse;
   width: 100%;
+  table-layout: fixed;
   margin: 0.8em 0 1em;
   font-size: 0.9em;
-  overflow-x: auto;
-  display: block;
+  display: table;
 }
 
 .cs-md th,
 .cs-md td {
   border: 1px solid var(--c-border);
-  padding: 6px 13px;
+  padding: 0 13px;
+  height: 1.75em;
   text-align: left;
+  vertical-align: middle;
 }
 
 .cs-md th {
