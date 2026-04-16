@@ -1610,6 +1610,7 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
       style={{
         position: 'relative',
         paddingLeft: 26,
+        paddingRight: 26,
         marginBottom: 1,
         paddingBottom: tableBottomGutter,
         minHeight: block.type === 'divider' ? 18 : 26,
