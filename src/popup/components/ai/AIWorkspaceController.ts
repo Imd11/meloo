@@ -202,16 +202,30 @@ const resolveFileEntry = (files: any[], requestedName: string): { entry?: any; e
   return { error: `未找到文件：${ensureMdExtension(stripWrappingQuotes(requestedName)) || requestedName}` };
 };
 
+const CONTENT_TRANSFORM_KEYWORDS =
+  /(润色|改写|优化|翻译|续写|总结|扩写|精简|压缩|修复|修改|重写|\bpolish\b|\brewrite\b|\bimprove\b|\brefine\b|\bedit\b|\brevise\b|\btranslate\b|\bcontinue\b|\bsummarize\b|\bsummarise\b|\bexpand\b|\bshorten\b|\bcompress\b|\brephrase\b)/i;
+
+const READ_ONLY_EDITOR_KEYWORDS =
+  /(是什么|看一下|读一下|读取|查看|展示|给我看看|显示一下|\bwhat is\b|\bwhat's\b|\bshow me\b|\bread\b|\bview\b|\binspect\b|\bdisplay\b|\bsee\b)/i;
+
+const EDITOR_STATE_KEYWORDS =
+  /(当前创作内容区域|当前内容区域|创作区|编辑器).*(内容|文案|正文|标题)|当前.*(文案|正文|标题|内容)是什么|\bcurrent (editor|content|draft|text|body|title)\b|\b(read|show|view).*(current|editor|content|draft|text|body|title)\b/i;
+
+const looksLikeToolPlanningText = (text: string) =>
+  /"action"\s*:|read_content|read_current_editor_state|access the current content first|first see what needs to be polished|先读取当前内容|先看一下当前内容/i.test(
+    text,
+  );
+
 const shouldForceToolIntent = (userText: string) => {
   const text = userText.trim().toLowerCase();
   if (!text) return false;
 
   const fileKeywords = /(文件|本地|md\b|markdown|创作区|编辑器|恢复|打开|新建|重命名|删除)/i.test(userText);
-  const transformKeywords = /(翻译|润色|改写|续写|总结|改成|转换成)/i.test(userText);
+  const transformKeywords = CONTENT_TRANSFORM_KEYWORDS.test(userText) || /(改成|转换成)/i.test(userText);
   const publishKeywords = /(同步|发布|平台|自动发布|勾选)/i.test(userText);
   const taskKeywords = /(todo|待办|任务规划|规划任务)/i.test(userText);
   const researchKeywords = /(搜索|检索|查一下|research|web|网页|联网|最新信息|资料)/i.test(userText);
-  const editorStateKeywords = /(当前创作内容区域|当前内容区域|创作区|编辑器).*(内容|文案|正文|标题)|当前.*(文案|正文|标题|内容)是什么/i.test(userText);
+  const editorStateKeywords = EDITOR_STATE_KEYWORDS.test(userText);
 
   return fileKeywords || transformKeywords || publishKeywords || taskKeywords || researchKeywords || editorStateKeywords;
 };
@@ -220,10 +234,10 @@ const shouldContinueIntoContentTransform = (userText: string) => {
   const trimmed = userText.trim();
   if (!trimmed) return false;
 
-  const transformKeywords = /(润色|改写|优化|翻译|续写|总结|扩写|精简|压缩|修复|修改|重写)/.test(trimmed);
+  const transformKeywords = CONTENT_TRANSFORM_KEYWORDS.test(trimmed);
   if (!transformKeywords) return false;
 
-  const readOnlyKeywords = /(是什么|看一下|读一下|读取|查看|展示|给我看看|显示一下)/.test(trimmed);
+  const readOnlyKeywords = READ_ONLY_EDITOR_KEYWORDS.test(trimmed);
   return !readOnlyKeywords;
 };
 
@@ -1108,6 +1122,10 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           console.warn('Tool intent router failed, falling back to selected model.', err);
         }
 
+        if (useTools) {
+          selectedModel = 'deepseek-chat';
+        }
+
         const requestPayload: any = {
           model: selectedModel,
           stream: true,
@@ -1208,6 +1226,18 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         const toolCallApprovals: AgentApprovalRequest[] = [];
         let toolCallSteps: ToolStepRecord[] | undefined;
         let latestToolOutput = '';
+
+        const shouldRunDirectTransformFallback =
+          useTools &&
+          !toolCallName &&
+          shouldContinueIntoContentTransform(userText) &&
+          (looksLikeToolPlanningText(aiText) || !aiText.trim());
+
+        if (shouldRunDirectTransformFallback) {
+          toolCallName = 'transform_editor_content';
+          toolCallArgs = JSON.stringify({ instruction: userText });
+          aiText = '';
+        }
 
         if (toolCallName && toolCallArgs) {
           try {
@@ -1397,7 +1427,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
                 output: actionResultMsg,
                 status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
               }));
-              const nextAssistantText = aiText || actionResultMsg;
+              const nextAssistantText = actionResultMsg;
               updateLastAssistantMessage((message) => ({
                 ...message,
                 text: nextAssistantText,
@@ -1424,7 +1454,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           }
         }
 
-        const finalAssistantText = aiText || latestToolOutput;
+        const finalAssistantText = latestToolOutput || aiText;
 
         let newTitle = currentSessionTitle;
         const isFirstRound = newMessages.filter((message) => message.role === 'user').length === 1;
