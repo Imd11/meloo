@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import TurndownService from 'turndown';
 import { renderMarkdownPreviewHtml } from './MarkdownPreview';
+import { useI18n, type LanguageCode } from '../i18n';
 import { useAutoHideScrollbar } from '../hooks/useAutoHideScrollbar';
 import {
   cloneBlockWithId,
@@ -37,10 +38,12 @@ type InlineAction = 'bold' | 'italic' | 'code' | 'link' | 'strikethrough';
 type TableAction = 'add-row' | 'add-column' | 'delete-row' | 'delete-column';
 
 interface TurnIntoOption {
-  label: string;
   value: TurnIntoAction;
-  description: string;
   aliases: string[];
+}
+
+interface ResolvedTurnIntoOption extends TurnIntoOption {
+  label: string;
 }
 
 interface MenuState {
@@ -79,18 +82,170 @@ interface EditorHistoryEntry {
 }
 
 const TURN_INTO_OPTIONS: TurnIntoOption[] = [
-  { label: 'Text', value: 'paragraph', description: '普通正文段落', aliases: ['text', 'p'] },
-  { label: 'Heading 1', value: 'heading-1', description: '一级标题', aliases: ['h1', 'heading1'] },
-  { label: 'Heading 2', value: 'heading-2', description: '二级标题', aliases: ['h2', 'heading2'] },
-  { label: 'Heading 3', value: 'heading-3', description: '三级标题', aliases: ['h3', 'heading3'] },
-  { label: 'Quote', value: 'blockquote', description: '引用块', aliases: ['quote', 'blockquote'] },
-  { label: 'Bulleted list', value: 'bulleted-list', description: '无序列表', aliases: ['bulleted', 'bullet', 'ul', 'list'] },
-  { label: 'Numbered list', value: 'numbered-list', description: '有序列表', aliases: ['numbered', 'ordered', 'ol'] },
-  { label: 'To-do list', value: 'task-list', description: '待办列表', aliases: ['todo', 'task', 'checklist'] },
-  { label: 'Code block', value: 'code-block', description: '代码块', aliases: ['code', 'codeblock'] },
-  { label: 'Table', value: 'table', description: '表格', aliases: ['table', 'grid'] },
-  { label: 'Divider', value: 'divider', description: '分隔线', aliases: ['divider', 'hr', 'line'] },
+  { value: 'paragraph', aliases: ['text', 'p'] },
+  { value: 'heading-1', aliases: ['h1', 'heading1'] },
+  { value: 'heading-2', aliases: ['h2', 'heading2'] },
+  { value: 'heading-3', aliases: ['h3', 'heading3'] },
+  { value: 'blockquote', aliases: ['quote', 'blockquote'] },
+  { value: 'bulleted-list', aliases: ['bulleted', 'bullet', 'ul', 'list'] },
+  { value: 'numbered-list', aliases: ['numbered', 'ordered', 'ol'] },
+  { value: 'task-list', aliases: ['todo', 'task', 'checklist'] },
+  { value: 'code-block', aliases: ['code', 'codeblock'] },
+  { value: 'table', aliases: ['table', 'grid'] },
+  { value: 'divider', aliases: ['divider', 'hr', 'line'] },
 ];
+
+const TURN_INTO_LABELS: Record<LanguageCode, Record<TurnIntoAction, string>> = {
+  en: {
+    paragraph: 'Text',
+    'heading-1': 'Heading 1',
+    'heading-2': 'Heading 2',
+    'heading-3': 'Heading 3',
+    blockquote: 'Quote',
+    'bulleted-list': 'Bulleted list',
+    'numbered-list': 'Numbered list',
+    'task-list': 'To-do list',
+    'code-block': 'Code block',
+    table: 'Table',
+    divider: 'Divider',
+  },
+  'zh-Hans': {
+    paragraph: '正文',
+    'heading-1': '一级标题',
+    'heading-2': '二级标题',
+    'heading-3': '三级标题',
+    blockquote: '引用',
+    'bulleted-list': '无序列表',
+    'numbered-list': '有序列表',
+    'task-list': '待办列表',
+    'code-block': '代码块',
+    table: '表格',
+    divider: '分隔线',
+  },
+  hi: {
+    paragraph: 'पाठ',
+    'heading-1': 'शीर्षक 1',
+    'heading-2': 'शीर्षक 2',
+    'heading-3': 'शीर्षक 3',
+    blockquote: 'उद्धरण',
+    'bulleted-list': 'बुलेट सूची',
+    'numbered-list': 'क्रमांकित सूची',
+    'task-list': 'टू-डू सूची',
+    'code-block': 'कोड ब्लॉक',
+    table: 'तालिका',
+    divider: 'विभाजक',
+  },
+  es: {
+    paragraph: 'Texto',
+    'heading-1': 'Encabezado 1',
+    'heading-2': 'Encabezado 2',
+    'heading-3': 'Encabezado 3',
+    blockquote: 'Cita',
+    'bulleted-list': 'Lista con viñetas',
+    'numbered-list': 'Lista numerada',
+    'task-list': 'Lista de tareas',
+    'code-block': 'Bloque de código',
+    table: 'Tabla',
+    divider: 'Divisor',
+  },
+  ar: {
+    paragraph: 'نص',
+    'heading-1': 'عنوان 1',
+    'heading-2': 'عنوان 2',
+    'heading-3': 'عنوان 3',
+    blockquote: 'اقتباس',
+    'bulleted-list': 'قائمة نقطية',
+    'numbered-list': 'قائمة رقمية',
+    'task-list': 'قائمة مهام',
+    'code-block': 'كتلة كود',
+    table: 'جدول',
+    divider: 'فاصل',
+  },
+  fr: {
+    paragraph: 'Texte',
+    'heading-1': 'Titre 1',
+    'heading-2': 'Titre 2',
+    'heading-3': 'Titre 3',
+    blockquote: 'Citation',
+    'bulleted-list': 'Liste à puces',
+    'numbered-list': 'Liste numérotée',
+    'task-list': 'Liste de tâches',
+    'code-block': 'Bloc de code',
+    table: 'Tableau',
+    divider: 'Séparateur',
+  },
+  bn: {
+    paragraph: 'টেক্সট',
+    'heading-1': 'শিরোনাম ১',
+    'heading-2': 'শিরোনাম ২',
+    'heading-3': 'শিরোনাম ৩',
+    blockquote: 'উদ্ধৃতি',
+    'bulleted-list': 'বুলেট তালিকা',
+    'numbered-list': 'সংখ্যাযুক্ত তালিকা',
+    'task-list': 'টু-ডু তালিকা',
+    'code-block': 'কোড ব্লক',
+    table: 'টেবিল',
+    divider: 'বিভাজক',
+  },
+  'pt-BR': {
+    paragraph: 'Texto',
+    'heading-1': 'Título 1',
+    'heading-2': 'Título 2',
+    'heading-3': 'Título 3',
+    blockquote: 'Citação',
+    'bulleted-list': 'Lista com marcadores',
+    'numbered-list': 'Lista numerada',
+    'task-list': 'Lista de tarefas',
+    'code-block': 'Bloco de código',
+    table: 'Tabela',
+    divider: 'Divisor',
+  },
+  ru: {
+    paragraph: 'Текст',
+    'heading-1': 'Заголовок 1',
+    'heading-2': 'Заголовок 2',
+    'heading-3': 'Заголовок 3',
+    blockquote: 'Цитата',
+    'bulleted-list': 'Маркированный список',
+    'numbered-list': 'Нумерованный список',
+    'task-list': 'Список задач',
+    'code-block': 'Блок кода',
+    table: 'Таблица',
+    divider: 'Разделитель',
+  },
+  ja: {
+    paragraph: 'テキスト',
+    'heading-1': '見出し 1',
+    'heading-2': '見出し 2',
+    'heading-3': '見出し 3',
+    blockquote: '引用',
+    'bulleted-list': '箇条書きリスト',
+    'numbered-list': '番号付きリスト',
+    'task-list': 'ToDo リスト',
+    'code-block': 'コードブロック',
+    table: 'テーブル',
+    divider: '区切り線',
+  },
+};
+
+const TURN_INTO_MENU_TITLES: Record<LanguageCode, string> = {
+  en: 'Turn into',
+  'zh-Hans': '转换为',
+  hi: 'इसमें बदलें',
+  es: 'Convertir en',
+  ar: 'تحويل إلى',
+  fr: 'Transformer en',
+  bn: 'এতে রূপান্তর করুন',
+  'pt-BR': 'Converter em',
+  ru: 'Преобразовать в',
+  ja: '変換先',
+};
+
+const getTurnIntoLabel = (locale: LanguageCode, value: TurnIntoAction): string =>
+  TURN_INTO_LABELS[locale]?.[value] ?? TURN_INTO_LABELS.en[value];
+
+const getTurnIntoMenuTitle = (locale: LanguageCode): string =>
+  TURN_INTO_MENU_TITLES[locale] ?? TURN_INTO_MENU_TITLES.en;
 
 const INLINE_BUBBLE_ACTIONS: Array<{ label: string; value: InlineAction }> = [
   { label: 'B', value: 'bold' },
@@ -1163,11 +1318,11 @@ const focusSelectionEditableHost = (fallbackNode?: HTMLElement | null): void => 
   }
 };
 
-const filterSlashOptions = (query: string): TurnIntoOption[] => {
+const filterSlashOptions = (query: string, options: ResolvedTurnIntoOption[]): ResolvedTurnIntoOption[] => {
   const normalized = query.trim().toLowerCase();
-  if (!normalized) return TURN_INTO_OPTIONS;
+  if (!normalized) return options;
 
-  return TURN_INTO_OPTIONS.filter((option) => {
+  return options.filter((option) => {
     const label = option.label.toLowerCase();
     const value = slugify(option.value);
     return label.includes(normalized) || value.includes(normalized) || option.aliases.some((alias) => alias.includes(normalized));
@@ -1758,6 +1913,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   onRegisterInsertTextHandler,
   placeholder = BLOCK_PLACEHOLDER,
 }) => {
+  const { locale } = useI18n();
   const turndown = useMemo(
     () =>
       configureTurndownService(
@@ -1797,6 +1953,14 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const [inlineBubbleVisible, setInlineBubbleVisible] = useState(false);
   const [isPointerSelecting, setIsPointerSelecting] = useState(false);
   const [slashState, setSlashState] = useState<SlashState | null>(null);
+  const turnIntoOptions = useMemo<ResolvedTurnIntoOption[]>(
+    () =>
+      TURN_INTO_OPTIONS.map((option) => ({
+        ...option,
+        label: getTurnIntoLabel(locale, option.value),
+      })),
+    [locale]
+  );
   const currentTurnInto = menuState
     ? getTurnIntoActionForBlock(blocks.find((block) => block.id === menuState.blockId))
     : null;
@@ -2817,7 +2981,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
   const handleBlockKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>, blockId: string) => {
       if (slashState?.blockId === blockId) {
-        const options = filterSlashOptions(slashState.query);
+        const options = filterSlashOptions(slashState.query, turnIntoOptions);
         if (event.key === 'ArrowDown' && options.length > 0) {
           event.preventDefault();
           setSlashState((current) =>
@@ -3471,6 +3635,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
       requestForcedBlockSync,
       runInlineAction,
       slashState,
+      turnIntoOptions,
       updateBlocksAndFocus,
     ]
   );
@@ -3575,7 +3740,7 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, []);
 
-  const slashOptions = slashState ? filterSlashOptions(slashState.query) : [];
+  const slashOptions = slashState ? filterSlashOptions(slashState.query, turnIntoOptions) : [];
   const openMenuForBlock = useCallback((blockId: string, rect: DOMRect) => {
     const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
@@ -3872,13 +4037,12 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
               padding: '6px 10px 8px',
               fontSize: 11,
               color: 'var(--c-fg-subtle)',
-              textTransform: 'uppercase',
-              letterSpacing: '.06em',
+              fontWeight: 600,
             }}
           >
-            Turn into
+            {getTurnIntoMenuTitle(locale)}
           </div>
-          {TURN_INTO_OPTIONS.map((option) => (
+          {turnIntoOptions.map((option) => (
             <button
               key={option.value}
               type="button"
@@ -3912,7 +4076,6 @@ export const VisualMarkdownEditor: React.FC<VisualMarkdownEditorProps> = ({
               >
                 <span>{option.label}</span>
               </div>
-              <div style={{ fontSize: 11, color: 'var(--c-fg-muted)', marginTop: 2 }}>{option.description}</div>
             </button>
           ))}
           <div
