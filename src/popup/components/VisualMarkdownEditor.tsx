@@ -1789,22 +1789,22 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
                 style={{
                   position: 'absolute',
                   top: '50%',
-                  right: -18,
+                  right: -28,
                   zIndex: 3,
                   display: 'grid',
                   placeItems: 'center',
-                  width: 34,
-                  height: 34,
+                  width: 28,
+                  height: 28,
                   border: '1px solid var(--c-border-subtle)',
-                  borderRadius: 10,
+                  borderRadius: 9,
                   background: 'color-mix(in srgb, var(--c-surface) 94%, transparent)',
                   color: 'var(--c-fg)',
-                  boxShadow: '0 10px 24px rgba(15, 23, 42, 0.12)',
+                  boxShadow: '0 8px 18px rgba(15, 23, 42, 0.12)',
                   cursor: 'pointer',
                   transform: 'translateY(-50%)',
                 }}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 5v14" />
                   <path d="M5 12h14" />
                 </svg>
@@ -1827,22 +1827,22 @@ const EditableBlock: React.FC<EditableBlockProps> = ({
                 style={{
                   position: 'absolute',
                   left: '50%',
-                  bottom: -18,
+                  bottom: -24,
                   zIndex: 3,
                   display: 'grid',
                   placeItems: 'center',
-                  width: 34,
-                  height: 34,
+                  width: 28,
+                  height: 28,
                   border: '1px solid var(--c-border-subtle)',
-                  borderRadius: 10,
+                  borderRadius: 9,
                   background: 'color-mix(in srgb, var(--c-surface) 94%, transparent)',
                   color: 'var(--c-fg)',
-                  boxShadow: '0 10px 24px rgba(15, 23, 42, 0.12)',
+                  boxShadow: '0 8px 18px rgba(15, 23, 42, 0.12)',
                   cursor: 'pointer',
                   transform: 'translateX(-50%)',
                 }}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 5v14" />
                   <path d="M5 12h14" />
                 </svg>
