@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import {
-  BotIcon,
   CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -28,7 +27,8 @@ const TOOL_CONFIG: Record<string, { label: string; icon: React.ReactNode }> = {
   create_local_file: { label: 'Write File', icon: <FileTextIcon /> },
   rename_local_file: { label: 'Write File', icon: <FileTextIcon /> },
   delete_local_file: { label: 'Write File', icon: <FileTextIcon /> },
-  transform_editor_content: { label: 'Sub-Agent Task', icon: <BotIcon /> },
+  edit: { label: 'Edit', icon: <FileTextIcon /> },
+  transform_editor_content: { label: 'Edit', icon: <FileTextIcon /> },
   apply_editor_content: { label: 'Write File', icon: <FileTextIcon /> },
   switch_content_tab: { label: 'Tool Execution', icon: <WorkflowIcon /> },
   select_publish_platforms: { label: 'Tool Execution', icon: <WorkflowIcon /> },
@@ -53,7 +53,8 @@ const safeParseConfig = (input: string, toolName: string) => {
     if (toolName === 'rename_local_file') {
       return parsed.newFileName || parsed.oldFileName || 'Arguments';
     }
-    if (toolName === 'transform_editor_content' && parsed.instruction) return parsed.instruction;
+    if ((toolName === 'edit' || toolName === 'transform_editor_content') && parsed.sourceFileName) return parsed.sourceFileName;
+    if (toolName === 'edit' || toolName === 'transform_editor_content') return '当前编辑区';
     if (toolName === 'select_publish_platforms' && Array.isArray(parsed.platformIds)) return parsed.platformIds.join(', ');
     if (parsed.file_path) return String(parsed.file_path).split('/').pop();
     if (parsed.query) return parsed.query;
@@ -75,6 +76,7 @@ export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, sta
     create_local_file: t('ai.toolLabel.writeFile'),
     rename_local_file: t('ai.toolLabel.writeFile'),
     delete_local_file: t('ai.toolLabel.writeFile'),
+    edit: '编辑',
     transform_editor_content: t('ai.toolLabel.subAgentTask'),
     apply_editor_content: t('ai.toolLabel.writeFile'),
     switch_content_tab: t('ai.toolLabel.toolExecution'),
@@ -88,6 +90,9 @@ export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, sta
   const displayInput = useMemo(() => safeParseConfig(input, toolName), [input, toolName]);
   const displayStatus = status;
   const isAiComplete = displayStatus === 'complete' || displayStatus === 'waiting_approval';
+  const isEditTool = toolName === 'edit' || toolName === 'transform_editor_content';
+  const editStatusLabel =
+    displayStatus === 'running' ? '正在编辑' : displayStatus === 'error' ? '编辑失败' : '已编辑';
 
   return (
     <div style={{ fontFamily: 'inherit', padding: '2px 0' }}>
@@ -140,6 +145,11 @@ export const ToolStep: React.FC<ToolStepProps> = ({ toolName, input, output, sta
           {toolName === 'search_web' ? (
             <>
               <span style={{ color: '#71717A', fontWeight: 400 }}>{t('ai.toolLabel.searching')}</span>
+              <span style={{ color: '#27272A' }}>{displayInput}</span>
+            </>
+          ) : isEditTool ? (
+            <>
+              <span style={{ color: '#71717A', fontWeight: 400 }}>{editStatusLabel}</span>
               <span style={{ color: '#27272A' }}>{displayInput}</span>
             </>
           ) : (

@@ -22,7 +22,7 @@ export type LocalToolName =
   | 'rename_local_file'
   | 'delete_local_file'
   | 'search_web'
-  | 'transform_editor_content'
+  | 'edit'
   | 'apply_editor_content'
   | 'select_publish_platforms'
   | 'toggle_auto_publish'
@@ -281,6 +281,42 @@ const formatSearchResults = (results: Array<Record<string, any>>) =>
     })
     .join('\n\n');
 
+const getEditTargetLabel = (args: Record<string, any>) => {
+  const sourceFileName = typeof args.sourceFileName === 'string' ? stripWrappingQuotes(args.sourceFileName) : '';
+  return sourceFileName.trim() ? ensureMdExtension(sourceFileName) : '当前编辑区';
+};
+
+const buildToolStepSummary = (
+  toolName: string,
+  input?: string,
+  status: ToolStepRecord['status'] = 'running',
+) => {
+  let args: Record<string, any> = {};
+  if (input) {
+    try {
+      args = JSON.parse(input);
+    } catch {
+      args = {};
+    }
+  }
+
+  switch (toolName) {
+    case 'edit': {
+      const targetLabel = getEditTargetLabel(args);
+      if (status === 'running') return `正在编辑 ${targetLabel}`;
+      if (status === 'error') return `编辑失败 ${targetLabel}`;
+      return `已编辑 ${targetLabel}`;
+    }
+    case 'apply_editor_content': {
+      if (status === 'running') return '准备写入编辑区';
+      if (status === 'error') return '写入编辑区失败';
+      return '已写入编辑区';
+    }
+    default:
+      return toolName;
+  }
+};
+
 const buildToolDefinitions = () => [
   {
     type: 'function',
@@ -359,8 +395,8 @@ const buildToolDefinitions = () => [
   {
     type: 'function',
     function: {
-      name: 'transform_editor_content',
-      description: '基于当前编辑器内容或指定本地文件内容，执行翻译、润色、改写、续写、总结等内容变换。若提供 sourceFileName，则从该文件读取源内容；否则直接使用当前编辑器内容。对于润色、改写、翻译当前内容的请求，应优先调用这个工具，不要先读取编辑器状态。',
+      name: 'edit',
+      description: '显式编辑当前编辑器内容或指定本地文件内容，适用于翻译、润色、改写、续写、总结等修改请求。若提供 sourceFileName，则从该文件读取源内容；否则直接使用当前编辑器内容。对于润色、改写、翻译当前内容的请求，应优先调用这个编辑工具，不要先读取编辑器状态。',
       parameters: {
         type: 'object',
         properties: {
@@ -901,7 +937,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             if (!results.length) return { output: `没有找到和“${query}”相关的结果。`, status: 'complete' };
             return { output: formatSearchResults(results), status: 'complete' };
           }
-          case 'transform_editor_content': {
+          case 'edit': {
             const instruction = buildTransformInstruction(args);
             const sourceFileName = typeof args.sourceFileName === 'string' ? args.sourceFileName : '';
             if (!instruction) return { output: '缺少变换指令。', status: 'error' };
@@ -958,11 +994,11 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             if (!nextContent.trim()) return { output: '模型没有返回可写入的正文。', status: 'error' };
 
             return {
-              output: `已基于${sourceLabel}生成修改建议，等待你确认后再写入编辑器；正文长度 ${nextContent.length} 字`,
+              output: `已完成对${sourceLabel}的编辑建议，等待你确认后再写入编辑器；正文长度 ${nextContent.length} 字`,
               status: 'waiting_approval',
               approvalDraft: {
                 kind: 'content_apply',
-                title: '应用 AI 改写结果',
+                title: '应用 AI 编辑结果',
                 summary: `已根据“${instruction}”生成新的标题或正文，可先确认再应用。`,
                 payload: {
                   title: nextTitle,
@@ -1067,7 +1103,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 - 已连接平台：${getPlatformNames(connectedPlatformIds) || '无'}
 
 如果用户要求你打开、新建、重命名、删除本地文件，编辑当前标题或正文，读取当前创作区标题或正文，或勾选平台、开启自动发布，请务必调用相应的 tool。不要只是口头答应，一定要调用工具。
-如果用户要求润色、改写、优化、翻译、续写当前内容，请直接使用内容修改工具，不要先读取当前编辑器状态。`
+如果用户要求润色、改写、优化、翻译、续写当前内容，请直接使用 edit 工具，不要先读取当前编辑器状态。`
         : '你是一个智能内容助手。';
 
       let thinkingStartTime: number | undefined;
@@ -1234,7 +1270,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           (looksLikeToolPlanningText(aiText) || !aiText.trim());
 
         if (shouldRunDirectTransformFallback) {
-          toolCallName = 'transform_editor_content';
+          toolCallName = 'edit';
           toolCallArgs = JSON.stringify({ instruction: userText });
           aiText = '';
         }
@@ -1323,7 +1359,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               {
                 id: toolStepId,
                 toolName: toolCallName as LocalToolName,
-                summary: toolCallName,
+                summary: buildToolStepSummary(toolCallName, JSON.stringify(args, null, 2), 'running'),
                 input: JSON.stringify(args, null, 2),
                 status: 'running',
               },
@@ -1339,19 +1375,20 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               }));
               if (result.status === 'complete' && shouldContinueIntoContentTransform(userText)) {
                 const followUpArgs = { instruction: userText };
-                const followUpStepId = `fallback-tool-${Date.now()}-transform`;
+                const followUpStepId = `fallback-tool-${Date.now()}-edit`;
                 currentToolStepId = followUpStepId;
                 appendToolStep({
                   id: followUpStepId,
-                  toolName: 'transform_editor_content',
-                  summary: 'transform_editor_content',
+                  toolName: 'edit',
+                  summary: buildToolStepSummary('edit', JSON.stringify(followUpArgs, null, 2), 'running'),
                   input: JSON.stringify(followUpArgs, null, 2),
                   status: 'running',
                 });
-                const followUpResult = await executeTool('transform_editor_content', followUpArgs);
+                const followUpResult = await executeTool('edit', followUpArgs);
                 actionResultMsg = followUpResult.output;
                 patchToolStep(followUpStepId, (step) => ({
                   ...step,
+                  summary: buildToolStepSummary(step.toolName, step.input, followUpResult.status),
                   output: followUpResult.output,
                   status: followUpResult.status,
                 }));
@@ -1396,7 +1433,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               }
             } else if (toolCallName === 'search_web') {
               actionResultMsg = (await executeTool(toolCallName as LocalToolName, args)).output;
-            } else if (toolCallName === 'transform_editor_content' || toolCallName === 'apply_editor_content') {
+            } else if (toolCallName === 'edit' || toolCallName === 'apply_editor_content') {
               const result = await executeTool(toolCallName as LocalToolName, args);
               actionResultMsg = result.output;
               if (result.approvalDraft) {
@@ -1424,6 +1461,11 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               latestToolOutput = actionResultMsg;
               patchToolStep(currentToolStepId, (step) => ({
                 ...step,
+                summary: buildToolStepSummary(
+                  step.toolName,
+                  step.input,
+                  toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
+                ),
                 output: actionResultMsg,
                 status: toolCallApprovals.length > 0 ? 'waiting_approval' : 'complete',
               }));
