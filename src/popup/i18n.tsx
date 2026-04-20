@@ -117,7 +117,7 @@ const messages: Record<LanguageCode, Record<string, string>> = {
     'editor.acceptAll': 'Accept all',
     'editor.applyAccepted': 'Apply accepted changes',
     'editor.reviewLockedTitle': 'Review mode is on',
-    'editor.reviewLockedDesc': 'The editor is temporarily locked while you review AI suggestions. Accept or reject the changes below to continue editing.',
+    'editor.reviewLockedDesc': 'Accept or reject changes to continue editing.',
     'editor.cover': 'Cover',
     'editor.coverEmpty': 'Cover',
     'editor.bodyImages': 'Body images',

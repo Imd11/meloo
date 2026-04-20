@@ -131,9 +131,12 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const mergedReview = stagedReviewDiff
     ? applyStagedReviewDecisions(reviewSourceTitle, reviewSourceContent, stagedReviewDiff, reviewDecisions)
     : null;
-  const displayTitle = stagedReview && stagedReviewMatchesContext && mergedReview ? mergedReview.title : title;
-  const displayContent = stagedReview && stagedReviewMatchesContext && mergedReview ? mergedReview.content : content;
-  const reviewReadOnly = Boolean(stagedReview);
+  const hasReviewableChanges = Boolean(stagedReviewDiff?.changeBlocks.length);
+  const displayTitle =
+    stagedReview && stagedReviewMatchesContext && mergedReview && hasReviewableChanges ? mergedReview.title : title;
+  const displayContent =
+    stagedReview && stagedReviewMatchesContext && mergedReview && hasReviewableChanges ? mergedReview.content : content;
+  const reviewReadOnly = Boolean(stagedReview && hasReviewableChanges);
   const reviewTitleChanged = Boolean(
     stagedReview &&
       stagedReview.payload.title?.trim() &&
@@ -292,7 +295,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
           width: 'min(360px, 80vw)',
           padding: '10px 12px',
           borderRadius: 12,
-          background: 'var(--c-surface)',
+          background: 'color-mix(in srgb, var(--c-surface) 98%, white)',
           border: '1px solid color-mix(in srgb, var(--c-border) 78%, transparent)',
           boxShadow: '0 12px 28px rgba(0,0,0,0.12)',
           display: 'flex',
@@ -328,6 +331,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const renderInlineReviewSentence = (block: ReviewChangeBlock, label: string) => {
     const isInsertion = !block.oldText.trim() && block.newText.trim().length > 0;
     const isHovered = hoveredReviewBlockId === block.id;
+    const isActive = activeReviewBlockId === block.id;
     const displayText = getReviewDisplayText(block);
 
     return (
@@ -360,7 +364,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
             displayText
           )}
         </span>
-        {isHovered && renderHoverReviewPopover(block, label)}
+        {(isHovered || isActive) && renderHoverReviewPopover(block, label)}
       </span>
     );
   };
@@ -583,7 +587,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   }, [articleMode, content, contentType, onContentChange, onRegisterInsertContentHandler, stagedReview]);
 
   const renderEditorBody = () => {
-    if (stagedReview) {
+    if (stagedReview && hasReviewableChanges) {
       if (!stagedReviewMatchesContext) {
         return (
           <div
@@ -789,7 +793,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         </div>
       )}
 
-      {stagedReview && stagedReviewMatchesContext && (
+      {stagedReview && stagedReviewMatchesContext && hasReviewableChanges && (
         <div
           style={{
             display: 'flex',
@@ -832,54 +836,66 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
                 {t('editor.titleChanged')}
               </span>
             )}
-            {stagedReviewDiff && stagedReviewDiff.changeBlocks.length > 0 && (
-              <span
-                style={{
-                  fontSize: 11.5,
-                  color: 'var(--c-fg-muted)',
-                  padding: '4px 8px',
-                  borderRadius: 999,
-                  background: 'color-mix(in srgb, var(--c-canvas) 90%, transparent)',
-                }}
-              >
-                {t('editor.pendingChanges', { count: pendingChanges })}
-              </span>
-            )}
           </div>
 
           <div
             style={{
               flexBasis: '100%',
               display: 'flex',
-              alignItems: 'flex-start',
-              gap: 10,
-              padding: '10px 12px',
-              borderRadius: 10,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '8px 12px',
+              borderRadius: 999,
               border: '1px solid color-mix(in srgb, var(--c-border) 78%, transparent)',
-              background: 'color-mix(in srgb, var(--c-link) 7%, var(--c-canvas))',
+              background: 'color-mix(in srgb, var(--c-link) 5%, var(--c-canvas))',
+              flexWrap: 'wrap',
             }}
           >
+            <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 320px' }}>
+              <div
+                style={{
+                  width: 16,
+                  height: 16,
+                  flexShrink: 0,
+                  color: 'var(--c-link)',
+                }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="5" y="11" width="14" height="9" rx="2" />
+                  <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+                </svg>
+              </div>
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: 'var(--c-fg-muted)',
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  gap: 6,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontWeight: 700, color: 'var(--c-fg)' }}>
+                  {t('editor.reviewLockedTitle')}
+                </span>
+                <span>
+                  {t('editor.reviewLockedDesc')}
+                </span>
+              </div>
+            </div>
             <div
               style={{
-                width: 18,
-                height: 18,
                 flexShrink: 0,
-                color: 'var(--c-link)',
-                marginTop: 1,
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: 'var(--c-fg-subtle)',
+                padding: '4px 8px',
+                borderRadius: 999,
+                background: 'color-mix(in srgb, var(--c-canvas) 92%, transparent)',
               }}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="5" y="11" width="14" height="9" rx="2" />
-                <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-              </svg>
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)' }}>
-                {t('editor.reviewLockedTitle')}
-              </div>
-              <div style={{ marginTop: 3, fontSize: 12, lineHeight: 1.6, color: 'var(--c-fg-muted)' }}>
-                {t('editor.reviewLockedDesc')}
-              </div>
+              {t('editor.pendingChanges', { count: pendingChanges })}
             </div>
           </div>
 

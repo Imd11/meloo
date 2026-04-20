@@ -25,6 +25,7 @@ import type { AgentApprovalRequest } from './lib/agentRuntime';
 import { useI18n, type LanguageCode } from './i18n';
 import { agentDB } from './lib/agentDB';
 import { chatDB } from './lib/chatDB';
+import { buildStagedReviewDiff } from './lib/reviewDiff';
 import { appendTaskSnapshots, buildTaskSnapshotEvents } from './lib/taskSnapshots';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -373,6 +374,19 @@ const buildUniqueImportedFileName = (baseName: string, existingNames: string[]) 
   }
 
   return candidate;
+};
+
+const hasReviewableContentApproval = (approval: AgentApprovalRequest) => {
+  const sourceTitle = approval.payload.sourceTitle ?? '';
+  const sourceContent = approval.payload.sourceContent ?? '';
+  const proposalTitle = approval.payload.title?.trim() ? approval.payload.title : sourceTitle;
+  const proposalContent = approval.payload.content ?? sourceContent;
+
+  if (!sourceTitle.trim() && !sourceContent.trim()) {
+    return false;
+  }
+
+  return buildStagedReviewDiff(sourceTitle, proposalTitle, sourceContent, proposalContent).changeBlocks.length > 0;
 };
 
 export const App: React.FC = () => {
@@ -805,6 +819,28 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!stagedContentReview) return;
+    if (hasReviewableContentApproval(stagedContentReview.approval)) return;
+
+    let cancelled = false;
+
+    const clearInvalidReview = async () => {
+      await resolveApprovalLocally(stagedContentReview.approval, 'rejected');
+      if (!cancelled) {
+        setStagedContentReview((current) =>
+          current?.approval.id === stagedContentReview.approval.id ? null : current,
+        );
+      }
+    };
+
+    void clearInvalidReview();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stagedContentReview]);
+
+  useEffect(() => {
     if (stagedContentReview) return;
 
     let cancelled = false;
@@ -821,8 +857,24 @@ export const App: React.FC = () => {
 
       if (!approvals.length || cancelled) return;
 
+      const invalidApprovals = approvals.filter((approval) => !hasReviewableContentApproval(approval));
+      if (invalidApprovals.length > 0) {
+        await Promise.all(
+          invalidApprovals.map((approval) =>
+            agentDB.approvals.put({
+              ...approval,
+              status: 'rejected',
+              updatedAt: Date.now(),
+            }),
+          ),
+        );
+      }
+
+      const reviewableApprovals = approvals.filter(hasReviewableContentApproval);
+      if (!reviewableApprovals.length || cancelled) return;
+
       const preferredSource = activeFileRef.current?.name;
-      const nextApproval = [...approvals]
+      const nextApproval = [...reviewableApprovals]
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .sort((a, b) => {
           const aScore = preferredSource && a.payload.sourceFileName === preferredSource ? 1 : 0;

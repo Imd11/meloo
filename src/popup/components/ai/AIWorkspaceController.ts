@@ -13,6 +13,7 @@ import {
   type TaskSnapshot,
 } from '../../lib/chatDB';
 import type { AgentApprovalDraft, AgentApprovalRequest, AgentTaskStatus } from '../../lib/agentRuntime';
+import { buildStagedReviewDiff } from '../../lib/reviewDiff';
 import { appendTaskSnapshots, buildTaskSnapshotEvents } from '../../lib/taskSnapshots';
 
 export type LocalToolName =
@@ -992,6 +993,13 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             const nextTitle = typeof parsed?.title === 'string' ? parsed.title.trim() : sourceTitle;
             const nextContent = typeof parsed?.content === 'string' ? parsed.content : '';
             if (!nextContent.trim()) return { output: '模型没有返回可写入的正文。', status: 'error' };
+            const proposedDiff = buildStagedReviewDiff(sourceTitle, nextTitle, sourceContent, nextContent);
+            if (proposedDiff.changeBlocks.length === 0) {
+              return {
+                output: `AI 没有生成可审阅的修改，已跳过对${sourceLabel}的应用。`,
+                status: 'complete',
+              };
+            }
 
             return {
               output: `已完成对${sourceLabel}的编辑建议，等待你确认后再写入编辑器；正文长度 ${nextContent.length} 字`,
