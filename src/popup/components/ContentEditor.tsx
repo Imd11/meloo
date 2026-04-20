@@ -80,10 +80,12 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const nearLimit = currentLength > limit * 0.9;
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const visualInsertHandlerRef = useRef<((text: string) => void) | null>(null);
+  const reviewBlockRefs = useRef<Record<string, HTMLElement | null>>({});
   const reviewHoverTimeoutRef = useRef<number | null>(null);
   const [articleMode, setArticleMode] = useState<ArticleEditorMode>('visual');
   const [reviewDecisions, setReviewDecisions] = useState<Record<string, ReviewDecision>>({});
   const [hoveredReviewBlockId, setHoveredReviewBlockId] = useState<string | null>(null);
+  const [currentReviewIndex, setCurrentReviewIndex] = useState(0);
   const nextArticleMode: ArticleEditorMode = articleMode === 'visual' ? 'source' : 'visual';
   const showFileNameLabel = Boolean(activeFileName);
   const statusLabel =
@@ -103,6 +105,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
 
   useEffect(() => {
     setReviewDecisions({});
+    setCurrentReviewIndex(0);
   }, [stagedReview?.id]);
 
   useEffect(() => {
@@ -142,6 +145,25 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const pendingChanges = stagedReviewDiff?.changeBlocks.length
     ? stagedReviewDiff.changeBlocks.length - acceptedChanges - rejectedChanges
     : 0;
+  const reviewChangeBlocks = stagedReviewDiff?.changeBlocks ?? [];
+  const activeReviewBlockId = reviewChangeBlocks[currentReviewIndex]?.id ?? null;
+
+  useEffect(() => {
+    if (!reviewChangeBlocks.length) {
+      if (currentReviewIndex !== 0) setCurrentReviewIndex(0);
+      return;
+    }
+    if (currentReviewIndex >= reviewChangeBlocks.length) {
+      setCurrentReviewIndex(reviewChangeBlocks.length - 1);
+    }
+  }, [currentReviewIndex, reviewChangeBlocks]);
+
+  useEffect(() => {
+    if (!activeReviewBlockId) return;
+    const node = reviewBlockRefs.current[activeReviewBlockId];
+    if (!node) return;
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [activeReviewBlockId]);
 
   const setBlockDecision = (blockId: string, decision: ReviewDecision) => {
     setReviewDecisions((current) => ({ ...current, [blockId]: decision }));
@@ -173,21 +195,31 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
 
   const getReviewBlockTone = (block: ReviewChangeBlock): React.CSSProperties => {
     const decision = reviewDecisions[block.id];
+    const isActive = block.id === activeReviewBlockId;
+
     if (decision === 'accepted') {
       return {
         background: 'color-mix(in srgb, var(--c-success) 10%, transparent)',
-        boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--c-success) 42%, transparent)',
+        boxShadow: isActive
+          ? 'inset 0 -1px 0 color-mix(in srgb, var(--c-success) 42%, transparent), 0 0 0 2px color-mix(in srgb, var(--c-link) 26%, transparent)'
+          : 'inset 0 -1px 0 color-mix(in srgb, var(--c-success) 42%, transparent)',
       };
     }
     if (decision === 'rejected') {
       return {
         background: 'color-mix(in srgb, var(--c-danger) 8%, transparent)',
-        boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--c-danger) 32%, transparent)',
+        boxShadow: isActive
+          ? 'inset 0 -1px 0 color-mix(in srgb, var(--c-danger) 32%, transparent), 0 0 0 2px color-mix(in srgb, var(--c-link) 26%, transparent)'
+          : 'inset 0 -1px 0 color-mix(in srgb, var(--c-danger) 32%, transparent)',
       };
     }
     return {
-      background: 'color-mix(in srgb, var(--c-link) 10%, transparent)',
-      boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--c-link) 40%, transparent)',
+      background: isActive
+        ? 'color-mix(in srgb, var(--c-link) 13%, transparent)'
+        : 'color-mix(in srgb, var(--c-link) 10%, transparent)',
+      boxShadow: isActive
+        ? 'inset 0 -1px 0 color-mix(in srgb, var(--c-link) 40%, transparent), 0 0 0 2px color-mix(in srgb, var(--c-link) 22%, transparent)'
+        : 'inset 0 -1px 0 color-mix(in srgb, var(--c-link) 40%, transparent)',
     };
   };
 
@@ -242,10 +274,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     </button>
   );
 
-  const renderHoverReviewPopover = (
-    block: ReviewChangeBlock,
-    label: string,
-  ) => {
+  const renderHoverReviewPopover = (block: ReviewChangeBlock, label: string) => {
     const decision = reviewDecisions[block.id];
     const suggestionText = block.newText.trim()
       ? block.newText
@@ -273,7 +302,14 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         onMouseEnter={() => keepReviewPopoverOpen(block.id)}
         onMouseLeave={() => scheduleReviewPopoverClose(block.id)}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
           <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--c-fg-muted)', letterSpacing: '0.02em' }}>
             {label}
           </div>
@@ -290,7 +326,6 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   };
 
   const renderInlineReviewSentence = (block: ReviewChangeBlock, label: string) => {
-    const decision = reviewDecisions[block.id];
     const isInsertion = !block.oldText.trim() && block.newText.trim().length > 0;
     const isHovered = hoveredReviewBlockId === block.id;
     const displayText = getReviewDisplayText(block);
@@ -298,6 +333,9 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     return (
       <span
         key={block.id}
+        ref={(node) => {
+          reviewBlockRefs.current[block.id] = node;
+        }}
         style={{ position: 'relative', display: 'inline' }}
         onMouseEnter={() => keepReviewPopoverOpen(block.id)}
         onMouseLeave={() => scheduleReviewPopoverClose(block.id)}
@@ -327,6 +365,111 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     );
   };
 
+  const stepReviewIndex = (delta: number) => {
+    if (!reviewChangeBlocks.length) return;
+    const nextIndex = (currentReviewIndex + delta + reviewChangeBlocks.length) % reviewChangeBlocks.length;
+    setCurrentReviewIndex(nextIndex);
+  };
+
+  const renderReviewNavigator = () => {
+    if (!reviewChangeBlocks.length) return null;
+
+    const currentBlock = reviewChangeBlocks[currentReviewIndex];
+    const currentDecision = currentBlock ? reviewDecisions[currentBlock.id] : undefined;
+
+    const navButtonStyle: React.CSSProperties = {
+      width: 28,
+      height: 28,
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      border: 'none',
+      background: 'transparent',
+      color: 'var(--c-fg)',
+      cursor: 'pointer',
+      borderRadius: 8,
+      fontSize: 15,
+      fontWeight: 700,
+    };
+
+    return (
+      <div
+        style={{
+          position: 'sticky',
+          top: 12,
+          zIndex: 5,
+          alignSelf: 'flex-end',
+          marginBottom: 10,
+          padding: 8,
+          borderRadius: 18,
+          border: '1px solid color-mix(in srgb, var(--c-border) 80%, transparent)',
+          background: 'color-mix(in srgb, var(--c-canvas) 92%, white)',
+          boxShadow: '0 12px 24px rgba(15, 23, 42, 0.08)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          backdropFilter: 'blur(12px)',
+        }}
+      >
+        <button
+          type="button"
+          aria-label="Previous change"
+          onClick={() => stepReviewIndex(-1)}
+          style={navButtonStyle}
+        >
+          ↑
+        </button>
+        <div
+          style={{
+            minWidth: 44,
+            textAlign: 'center',
+            fontSize: 12.5,
+            fontWeight: 700,
+            color: 'var(--c-fg-muted)',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {currentReviewIndex + 1}/{reviewChangeBlocks.length}
+        </div>
+        <button
+          type="button"
+          aria-label="Next change"
+          onClick={() => stepReviewIndex(1)}
+          style={navButtonStyle}
+        >
+          ↓
+        </button>
+        <div style={{ width: 1, height: 24, background: 'color-mix(in srgb, var(--c-border) 70%, transparent)', margin: '0 2px' }} />
+        <button
+          type="button"
+          aria-label="Accept current change"
+          onClick={() => currentBlock && setBlockDecision(currentBlock.id, 'accepted')}
+          style={{
+            ...navButtonStyle,
+            width: 34,
+            color: currentDecision === 'accepted' ? '#16A34A' : 'var(--c-success)',
+            background: currentDecision === 'accepted' ? 'rgba(34, 197, 94, 0.14)' : 'transparent',
+          }}
+        >
+          ✓
+        </button>
+        <button
+          type="button"
+          aria-label="Reject current change"
+          onClick={() => currentBlock && setBlockDecision(currentBlock.id, 'rejected')}
+          style={{
+            ...navButtonStyle,
+            width: 34,
+            color: currentDecision === 'rejected' ? '#DC2626' : 'var(--c-danger)',
+            background: currentDecision === 'rejected' ? 'rgba(239, 68, 68, 0.14)' : 'transparent',
+          }}
+        >
+          ×
+        </button>
+      </div>
+    );
+  };
+
   const renderInlineReviewFlow = () => (
     <div
       style={{
@@ -338,6 +481,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         background: 'transparent',
       }}
     >
+      {renderReviewNavigator()}
       {stagedReviewDiff?.titleBlock && (
         <div
           style={{
