@@ -168,8 +168,38 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
     node.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [activeReviewBlockId]);
 
+  const getNextPendingIndex = (
+    fromIndex: number,
+    nextDecisions: Record<string, ReviewDecision>,
+  ) => {
+    if (!reviewChangeBlocks.length) return null;
+
+    for (let offset = 1; offset <= reviewChangeBlocks.length; offset += 1) {
+      const candidateIndex = (fromIndex + offset) % reviewChangeBlocks.length;
+      const candidate = reviewChangeBlocks[candidateIndex];
+      if (!nextDecisions[candidate.id]) {
+        return candidateIndex;
+      }
+    }
+
+    return null;
+  };
+
   const setBlockDecision = (blockId: string, decision: ReviewDecision) => {
-    setReviewDecisions((current) => ({ ...current, [blockId]: decision }));
+    setReviewDecisions((current) => {
+      const nextDecisions = { ...current, [blockId]: decision };
+      const currentIndex = reviewChangeBlocks.findIndex((block) => block.id === blockId);
+
+      if (currentIndex >= 0) {
+        const nextPendingIndex = getNextPendingIndex(currentIndex, nextDecisions);
+        if (nextPendingIndex != null) {
+          setCurrentReviewIndex(nextPendingIndex);
+        }
+      }
+
+      setHoveredReviewBlockId(null);
+      return nextDecisions;
+    });
   };
 
   const handleApplyAcceptedChanges = () => {
@@ -330,7 +360,6 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
 
   const renderInlineReviewSentence = (block: ReviewChangeBlock, label: string) => {
     const isInsertion = !block.oldText.trim() && block.newText.trim().length > 0;
-    const isHovered = hoveredReviewBlockId === block.id;
     const isActive = activeReviewBlockId === block.id;
     const displayText = getReviewDisplayText(block);
 
@@ -364,7 +393,7 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
             displayText
           )}
         </span>
-        {(isHovered || isActive) && renderHoverReviewPopover(block, label)}
+        {isActive && renderHoverReviewPopover(block, label)}
       </span>
     );
   };
