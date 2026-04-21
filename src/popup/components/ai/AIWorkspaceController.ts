@@ -212,6 +212,16 @@ const READ_ONLY_EDITOR_KEYWORDS =
 const EDITOR_STATE_KEYWORDS =
   /(当前创作内容区域|当前内容区域|创作区|编辑器).*(内容|文案|正文|标题)|当前.*(文案|正文|标题|内容)是什么|\bcurrent (editor|content|draft|text|body|title)\b|\b(read|show|view).*(current|editor|content|draft|text|body|title)\b/i;
 
+const REVIEW_WORKFLOW_QUESTION_KEYWORDS =
+  /(为什么|为何|怎么|怎么会|是不是|有没有|能不能|什么原因).*(生成|审阅|review|修改|改动|diff|面板|导航|预览|建议)|(?:生成|审阅|review|修改|改动|diff|面板|导航|预览|建议).*(为什么|为何|怎么|是不是|有没有|能不能|什么原因)/i;
+
+const isReviewWorkflowQuestion = (userText: string) => {
+  const trimmed = userText.trim();
+  if (!trimmed) return false;
+
+  return REVIEW_WORKFLOW_QUESTION_KEYWORDS.test(trimmed) && /(AI|当前|这里|这个|中间|右上角|编辑器|审阅|review|修改|生成|面板|导航)/i.test(trimmed);
+};
+
 const looksLikeToolPlanningText = (text: string) =>
   /"action"\s*:|read_content|read_current_editor_state|access the current content first|first see what needs to be polished|先读取当前内容|先看一下当前内容/i.test(
     text,
@@ -220,6 +230,7 @@ const looksLikeToolPlanningText = (text: string) =>
 const shouldForceToolIntent = (userText: string) => {
   const text = userText.trim().toLowerCase();
   if (!text) return false;
+  if (isReviewWorkflowQuestion(userText)) return false;
 
   const fileKeywords = /(文件|本地|md\b|markdown|创作区|编辑器|恢复|打开|新建|重命名|删除)/i.test(userText);
   const transformKeywords = CONTENT_TRANSFORM_KEYWORDS.test(userText) || /(改成|转换成)/i.test(userText);
@@ -234,6 +245,7 @@ const shouldForceToolIntent = (userText: string) => {
 const shouldContinueIntoContentTransform = (userText: string) => {
   const trimmed = userText.trim();
   if (!trimmed) return false;
+  if (isReviewWorkflowQuestion(trimmed)) return false;
 
   const transformKeywords = CONTENT_TRANSFORM_KEYWORDS.test(trimmed);
   if (!transformKeywords) return false;
@@ -942,6 +954,12 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
             const instruction = buildTransformInstruction(args);
             const sourceFileName = typeof args.sourceFileName === 'string' ? args.sourceFileName : '';
             if (!instruction) return { output: '缺少变换指令。', status: 'error' };
+            if (isReviewWorkflowQuestion(instruction)) {
+              return {
+                output: '这是关于当前审阅流程或修改结果的提问，不会直接改写正文。请改为普通对话回答。',
+                status: 'complete',
+              };
+            }
 
             let sourceTitle = snapshot.title || '';
             let sourceContent = snapshot.content || '';
@@ -1128,18 +1146,19 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         let selectedModel = selectedModelMode === 'reasoner' ? 'deepseek-reasoner' : 'deepseek-chat';
         let useTools = false;
         let intent: 'TOOL' | 'REASON' | 'CHAT' = selectedModelMode === 'reasoner' ? 'REASON' : 'CHAT';
+        const isWorkflowQuestion = isReviewWorkflowQuestion(userText);
 
         const toolRouterPrompt = `请判断用户最后一条消息是否要求执行界面操作或本地工具动作。
 如果需要调用工具（如：打开文件、勾选平台、开启自动发布、开始同步/分发等），只回复 "TOOL"。
 如果不需要调用工具，只回复 "NO_TOOL"。`;
 
-        if (appContext && shouldForceToolIntent(userText)) {
+        if (!isWorkflowQuestion && appContext && shouldForceToolIntent(userText)) {
           intent = 'TOOL';
           useTools = true;
         }
 
         try {
-          if (intent !== 'TOOL' && appContext) {
+          if (!isWorkflowQuestion && intent !== 'TOOL' && appContext) {
             const routerResponse = await fetchExternalResponse(MODEL_API_URL, {
               method: 'POST',
               headers: MODEL_API_HEADERS,
