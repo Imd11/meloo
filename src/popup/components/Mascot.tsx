@@ -1435,6 +1435,7 @@ ${sourceContent || '（无）'}`
                 content: nextContent,
                 instruction,
                 sourceFileName: sourceFileName || snapshot.activeFile?.name,
+                targetFileName: snapshot.activeFile?.name,
                 sourceTitle,
                 sourceContent,
               },

@@ -635,24 +635,47 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
             <div style={{ fontSize: 13, lineHeight: 1.7, color: 'var(--c-fg-muted)', maxWidth: 560 }}>
               {t('editor.otherFileDraftDesc', { label: reviewSourceLabel || 'source draft' })}
             </div>
-            {onOpenStagedReviewSource && (
-              <button
-                type="button"
-                onClick={onOpenStagedReviewSource}
-                style={{
-                  width: 'fit-content',
-                  border: '1px solid var(--c-border)',
-                  cursor: 'pointer',
-                  borderRadius: 999,
-                  padding: '7px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  background: 'var(--c-canvas)',
-                  color: 'var(--c-fg)',
-                }}
-              >
-                {t('editor.openSourceFile')}
-              </button>
+            {(onOpenStagedReviewSource || onRejectStagedReview) && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                {onOpenStagedReviewSource && (
+                  <button
+                    type="button"
+                    onClick={onOpenStagedReviewSource}
+                    style={{
+                      width: 'fit-content',
+                      border: '1px solid var(--c-border)',
+                      cursor: 'pointer',
+                      borderRadius: 999,
+                      padding: '7px 12px',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      background: 'var(--c-canvas)',
+                      color: 'var(--c-fg)',
+                    }}
+                  >
+                    {t('editor.openSourceFile')}
+                  </button>
+                )}
+                {onRejectStagedReview && (
+                  <button
+                    type="button"
+                    onClick={onRejectStagedReview}
+                    style={{
+                      width: 'fit-content',
+                      border: '1px solid var(--c-border)',
+                      cursor: 'pointer',
+                      borderRadius: 999,
+                      padding: '7px 12px',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      background: 'transparent',
+                      color: 'var(--c-fg-muted)',
+                    }}
+                  >
+                    {t('editor.reject')}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         );

@@ -571,18 +571,30 @@ export const App: React.FC = () => {
     }
   };
 
-  const openApprovalSourceIfNeeded = async (approval: AgentApprovalRequest) => {
-    const sourceFileName = approval.payload.sourceFileName?.trim();
-    if (!sourceFileName) return;
-    if (activeFileRef.current?.name === sourceFileName) return;
+  const getApprovalSourceFileName = (approval: AgentApprovalRequest) => approval.payload.sourceFileName?.trim() || '';
+  const getApprovalTargetFileName = (approval: AgentApprovalRequest) => (
+    approval.payload.targetFileName?.trim() || getApprovalSourceFileName(approval)
+  );
 
-    const entry = filesRef.current.find((file) => file.name === sourceFileName);
+  const openApprovalFileIfNeeded = async (fileName: string) => {
+    if (!fileName) return;
+    if (activeFileRef.current?.name === fileName) return;
+
+    const entry = filesRef.current.find((file) => file.name === fileName);
     if (!entry) return;
 
     await openFile(entry, {
       title: titleRef.current,
       content: contentRef.current,
     });
+  };
+
+  const openApprovalSourceIfNeeded = async (approval: AgentApprovalRequest) => {
+    await openApprovalFileIfNeeded(getApprovalSourceFileName(approval));
+  };
+
+  const openApprovalTargetIfNeeded = async (approval: AgentApprovalRequest) => {
+    await openApprovalFileIfNeeded(getApprovalTargetFileName(approval));
   };
 
   const handleEditorTitleChange = (newTitle: string) => {
@@ -773,7 +785,7 @@ export const App: React.FC = () => {
     },
   ) => {
     if (nextStatus === 'accepted') {
-      await openApprovalSourceIfNeeded(approval);
+      await openApprovalTargetIfNeeded(approval);
       const nextTitle = overrides?.title?.trim()
         ? overrides.title
         : approval.payload.title?.trim()
@@ -841,6 +853,18 @@ export const App: React.FC = () => {
   }, [stagedContentReview]);
 
   useEffect(() => {
+    if (!stagedContentReview) return;
+
+    const targetFileName = getApprovalTargetFileName(stagedContentReview.approval);
+    if (!targetFileName) return;
+    if (activeFile?.name === targetFileName) return;
+
+    setStagedContentReview((current) =>
+      current?.approval.id === stagedContentReview.approval.id ? null : current,
+    );
+  }, [activeFile?.name, stagedContentReview]);
+
+  useEffect(() => {
     if (stagedContentReview) return;
 
     let cancelled = false;
@@ -873,14 +897,13 @@ export const App: React.FC = () => {
       const reviewableApprovals = approvals.filter(hasReviewableContentApproval);
       if (!reviewableApprovals.length || cancelled) return;
 
-      const preferredSource = activeFileRef.current?.name;
-      const nextApproval = [...reviewableApprovals]
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .sort((a, b) => {
-          const aScore = preferredSource && a.payload.sourceFileName === preferredSource ? 1 : 0;
-          const bScore = preferredSource && b.payload.sourceFileName === preferredSource ? 1 : 0;
-          return bScore - aScore;
-        })[0];
+      const activeTargetFileName = activeFileRef.current?.name?.trim() || '';
+      const contextualApprovals = activeTargetFileName
+        ? reviewableApprovals.filter((approval) => getApprovalTargetFileName(approval) === activeTargetFileName)
+        : reviewableApprovals.filter((approval) => !getApprovalTargetFileName(approval));
+      if (!contextualApprovals.length || cancelled) return;
+
+      const nextApproval = [...contextualApprovals].sort((a, b) => b.updatedAt - a.updatedAt)[0];
 
       if (!nextApproval || cancelled) return;
 
@@ -915,8 +938,8 @@ export const App: React.FC = () => {
   };
 
   const stagedReviewMatchesContext = Boolean(
-    !stagedContentReview?.approval.payload.sourceFileName ||
-      stagedContentReview.approval.payload.sourceFileName === activeFile?.name,
+    !stagedContentReview || !getApprovalTargetFileName(stagedContentReview.approval) ||
+      getApprovalTargetFileName(stagedContentReview.approval) === activeFile?.name,
   );
 
   return (

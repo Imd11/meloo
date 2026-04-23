@@ -1031,6 +1031,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
                   content: nextContent,
                   instruction,
                   sourceFileName: sourceFileName || snapshot.activeFile?.name,
+                  targetFileName: snapshot.activeFile?.name,
                   sourceTitle,
                   sourceContent,
                 },
