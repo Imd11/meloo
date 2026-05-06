@@ -2,6 +2,7 @@ const DB_NAME = 'cs_file_tree';
 const DB_VERSION = 1;
 const STORE = 'handles';
 const KEY = 'root_dir';
+const LAST_ACTIVE_FILE_PATH_KEY = 'last_active_file_path';
 
 let _db: IDBDatabase | null = null;
 
@@ -49,6 +50,37 @@ export async function clearDirectoryHandle(): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).delete(KEY);
+    tx.objectStore(STORE).delete(LAST_ACTIVE_FILE_PATH_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function saveLastActiveFilePath(path: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(path, LAST_ACTIVE_FILE_PATH_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function loadLastActiveFilePath(): Promise<string | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readonly');
+    const req = tx.objectStore(STORE).get(LAST_ACTIVE_FILE_PATH_KEY);
+    req.onsuccess = () => resolve((req.result as string) ?? null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function clearLastActiveFilePath(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).delete(LAST_ACTIVE_FILE_PATH_KEY);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

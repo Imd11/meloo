@@ -23,6 +23,8 @@ interface ContentEditorProps {
   onRegisterInsertContentHandler?: (handler: ((text: string) => void) | null) => void;
   activeFileName?: string;
   fileSyncState?: FileSyncState;
+  bodyScrollClassName?: string;
+  onBodyScroll?: React.UIEventHandler<HTMLDivElement>;
   stagedReview?: AgentApprovalRequest | null;
   stagedReviewMatchesContext?: boolean;
   onAcceptStagedReview?: (nextTitle?: string, nextContent?: string) => void;
@@ -60,6 +62,8 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   onRegisterInsertContentHandler,
   activeFileName,
   fileSyncState = 'idle',
+  bodyScrollClassName,
+  onBodyScroll,
   stagedReview = null,
   stagedReviewMatchesContext = true,
   onAcceptStagedReview,
@@ -735,6 +739,10 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         border: '1px solid var(--c-border)',
         borderRadius: 12,
         overflow: 'hidden',
+        flex: 1,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
       }}
     >
       {showTitle && (
@@ -1005,12 +1013,17 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
         </div>
       )}
 
-      <div>
+      <div
+        className={bodyScrollClassName}
+        onScroll={onBodyScroll}
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable' }}
+      >
         {renderEditorBody()}
       </div>
 
       <div
         style={{
+          flexShrink: 0,
           padding: '10px 14px',
           borderTop: '1px solid var(--c-border-subtle)',
           display: 'flex',

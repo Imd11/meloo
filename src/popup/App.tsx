@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
-import { HIDDEN_PLATFORM_IDS } from './hooks/usePlatforms';
 import { AIWorkspaceShell, useAIWorkspaceController } from './components/ai';
 import { ContentEditor } from './components/ContentEditor';
 import { ArticleImporter } from './components/ArticleImporter';
@@ -10,7 +9,7 @@ import { SyncStatus } from './components/SyncStatus';
 import { FileTree } from './components/FileTree';
 import { ThemeAmbience } from './components/ThemeAmbience';
 import { useSyncState } from './hooks/useSyncState';
-import { useDraftAutoSave, useDraftRestore, clearDraft } from './hooks/useDraft';
+import { useDraftAutoSave, clearDraft } from './hooks/useDraft';
 import { usePlatformLoginStatus } from './hooks/usePlatformLoginStatus';
 import { useUserProfiles } from './hooks/useUserProfiles';
 import { usePlatformTargets } from './hooks/usePlatformTargets';
@@ -294,56 +293,6 @@ const LanguagePicker: React.FC<{
 
 const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/meloo-icon-48.png');
 const EDITOR_CONTENT_TYPE: ContentType = 'article';
-const SPLIT_PLATFORM_VARIANTS: Record<
-  string,
-  { post: string; article: string }
-> = {
-  zsxq: { post: 'zsxq-post', article: 'zsxq-article' },
-  baijiahao: { post: 'baijiahao-post', article: 'baijiahao-article' },
-  substack: { post: 'substack-note', article: 'substack-article' },
-};
-
-const normalizeLegacyPlatformIds = (
-  platformIds: readonly string[],
-  draftContentType: ContentType,
-): string[] => {
-  const normalizedContentType = draftContentType === 'post' ? 'post' : 'article';
-  const knownIds = new Set(allPlatformConfigs.map((platform) => platform.id));
-
-  return Array.from(
-    new Set(
-      platformIds
-        .map((platformId) => {
-          const splitVariants = SPLIT_PLATFORM_VARIANTS[platformId];
-          if (splitVariants) return splitVariants[normalizedContentType];
-          return knownIds.has(platformId) ? platformId : null;
-        })
-        .filter((platformId): platformId is string => typeof platformId === 'string' && !HIDDEN_PLATFORM_IDS.has(platformId)),
-    ),
-  );
-};
-
-const normalizeLegacyTargets = (
-  selectedTargets: Record<string, PlatformTargetSelection>,
-  draftContentType: ContentType,
-): Record<string, PlatformTargetSelection> => {
-  const normalizedContentType = draftContentType === 'post' ? 'post' : 'article';
-  const knownIds = new Set(allPlatformConfigs.map((platform) => platform.id));
-
-  return Object.fromEntries(
-    Object.entries(selectedTargets).flatMap(([platformId, target]) => {
-      const splitVariants = SPLIT_PLATFORM_VARIANTS[platformId];
-      if (splitVariants) {
-        const nextId = splitVariants[normalizedContentType];
-        return HIDDEN_PLATFORM_IDS.has(nextId) ? [] : [[nextId, target] as const];
-      }
-      if (knownIds.has(platformId) && !HIDDEN_PLATFORM_IDS.has(platformId)) {
-        return [[platformId, target] as const];
-      }
-      return [];
-    }),
-  );
-};
 
 const getPlatformJobContentType = (platformId: string): ContentType => {
   const config = allPlatformConfigs.find((platform) => platform.id === platformId);
@@ -474,21 +423,6 @@ export const App: React.FC = () => {
     selectedTargets,
     enabled: activeFile === null,
   });
-  useDraftRestore({
-    setContentType: () => {},
-    setTitle,
-    setContent,
-    setCoverImageDataUrl,
-    setImageDataUrls,
-    setAudioDataUrl,
-    setSelectedPlatforms: (platformIds, draftContentType) => {
-      setSelectedPlatforms(normalizeLegacyPlatformIds(platformIds, draftContentType));
-    },
-    setSelectedTargets: (targets, draftContentType) => {
-      setSelectedTargets(normalizeLegacyTargets(targets, draftContentType));
-    },
-  });
-
   const { syncing, statuses, startSync, startSyncAdapted } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
 
@@ -1036,49 +970,51 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* LEFT: content editing — outer = scroll container, inner = flex layout */}
-        <div
-          className={editorScroll.scrollbarClassName}
-          onScroll={editorScroll.handleScroll}
-          style={{ overflowY: 'auto', scrollbarGutter: 'stable' }}
-        >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, padding: '20px 0 60px' }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>{t('section.content')}</h2>
-            <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
-              {t('section.contentDesc')}
-            </p>
-          </div>
+        {/* MIDDLE: content editing */}
+        <div style={{
+          overflow: 'hidden',
+          display: 'flex', flexDirection: 'column', gap: 18,
+          paddingTop: 20, paddingBottom: 24,
+          minHeight: 0,
+        }}>
+          <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>{t('section.content')}</h2>
+              <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
+                {t('section.contentDesc')}
+              </p>
+            </div>
 
-          <ArticleImporter
-            onImport={async (importedTitle, importedContent) => {
-              const nextDocument = {
-                title: importedTitle,
-                content: importedContent,
-              };
+            <ArticleImporter
+              onImport={async (importedTitle, importedContent) => {
+                const nextDocument = {
+                  title: importedTitle,
+                  content: importedContent,
+                };
 
-              if (dirHandle && permState === 'granted') {
-                const baseName = buildImportedDraftBaseName(importedTitle);
-                const fileName = buildUniqueImportedFileName(
-                  baseName,
-                  filesRef.current.map((file) => file.name),
-                );
-                const entry = await createMarkdownDocument(
-                  fileName,
-                  nextDocument,
-                  { title: titleRef.current, content: contentRef.current },
-                );
+                if (dirHandle && permState === 'granted') {
+                  const baseName = buildImportedDraftBaseName(importedTitle);
+                  const fileName = buildUniqueImportedFileName(
+                    baseName,
+                    filesRef.current.map((file) => file.name),
+                  );
+                  const entry = await createMarkdownDocument(
+                    fileName,
+                    nextDocument,
+                    { title: titleRef.current, content: contentRef.current },
+                  );
 
-                if (entry) {
-                  return;
+                  if (entry) {
+                    return;
+                  }
                 }
-              }
 
-              await startNewDraft({ title: titleRef.current, content: contentRef.current });
-              setTitle(importedTitle);
-              setContent(importedContent);
-            }}
-          />
+                await startNewDraft({ title: titleRef.current, content: contentRef.current });
+                setTitle(importedTitle);
+                setContent(importedContent);
+              }}
+            />
+          </div>
 
           <ContentEditor
             contentType={EDITOR_CONTENT_TYPE} title={title} onTitleChange={handleEditorTitleChange}
@@ -1088,6 +1024,8 @@ export const App: React.FC = () => {
             }}
             activeFileName={currentFile?.name}
             fileSyncState={activeFile ? fileSyncState : 'idle'}
+            bodyScrollClassName={editorScroll.scrollbarClassName}
+            onBodyScroll={editorScroll.handleScroll}
             stagedReview={stagedContentReview?.approval ?? null}
             stagedReviewMatchesContext={stagedReviewMatchesContext}
             onAcceptStagedReview={(nextTitle, nextContent) => {
@@ -1108,6 +1046,7 @@ export const App: React.FC = () => {
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
             background: 'var(--c-panel)', border: '1px solid var(--c-border)',
             borderRadius: 12, padding: '14px 18px',
+            flexShrink: 0,
           }}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--c-fg)' }}>{t('autoPublish.title')}</div>
@@ -1134,7 +1073,6 @@ export const App: React.FC = () => {
               }} />
             </button>
           </div>
-        </div>
         </div>
 
         {/* RIGHT: platform selection */}

@@ -3,6 +3,9 @@ import {
   saveDirectoryHandle,
   loadDirectoryHandle,
   clearDirectoryHandle,
+  saveLastActiveFilePath,
+  loadLastActiveFilePath,
+  clearLastActiveFilePath,
 } from '../lib/fileTreeDb';
 import { importDocumentFile } from '../lib/documentImport';
 
@@ -330,6 +333,54 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     }, POLL_INTERVAL_MS);
   }, []);
 
+  const restoreFileEntry = useCallback(
+    async (entry: FileEntry, options: { remember?: boolean } = {}) => {
+      try {
+        const file = await entry.handle.getFile();
+        if (entry.fileType === 'md') {
+          const rawContent = await file.text();
+          const parsed = parseDocument(rawContent, entry.name);
+          const nextEntry = {
+            ...entry,
+            lastModified: file.lastModified,
+            parsedTitle: parsed.title,
+            frontmatter: parsed.frontmatter,
+          };
+          setActiveFile(nextEntry);
+          setCurrentFile(nextEntry);
+          setFiles((prev) =>
+            prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
+          );
+          setFileSyncState('saved');
+          if (options.remember !== false) {
+            void saveLastActiveFilePath(entry.name);
+          }
+          onExternalChangeRef.current?.(parsed.body, parsed.title);
+          return true;
+        }
+
+        const imported = await importDocumentFile(file);
+        const nextEntry = {
+          ...entry,
+          lastModified: file.lastModified,
+        };
+        setActiveFile(null);
+        setCurrentFile(nextEntry);
+        setFileSyncState('idle');
+        if (options.remember !== false) {
+          void saveLastActiveFilePath(entry.name);
+        }
+        onExternalChangeRef.current?.(imported.content, imported.title);
+        return true;
+      } catch (e) {
+        setFileSyncState('error');
+        setError(e instanceof Error ? e.message : '打开文件失败');
+        return false;
+      }
+    },
+    []
+  );
+
   // Initialize from IndexedDB on mount
   useEffect(() => {
     void (async () => {
@@ -349,6 +400,15 @@ export function useFileTree(opts?: UseFileTreeOptions) {
           const snapshot = await readDirectorySnapshot(handle);
           setFiles(snapshot.files);
           setFolders(snapshot.folders);
+          const lastActiveFilePath = await loadLastActiveFilePath();
+          if (lastActiveFilePath) {
+            const lastActiveEntry = snapshot.files.find((entry) => entry.name === lastActiveFilePath);
+            if (lastActiveEntry) {
+              await restoreFileEntry(lastActiveEntry);
+            } else {
+              await clearLastActiveFilePath();
+            }
+          }
           startPolling(handle);
         } else if (perm === 'prompt') {
           setDirHandle(handle);
@@ -369,7 +429,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       if (writeTimerRef.current) clearTimeout(writeTimerRef.current);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [restoreFileEntry]);
 
   const bindDirectory = useCallback(async () => {
     try {
@@ -426,42 +486,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       // Flush pending write to current active file first
       pendingDocument.current = currentDocument;
       await flushPendingWrite();
-
-      try {
-        const file = await entry.handle.getFile();
-        if (entry.fileType === 'md') {
-          const rawContent = await file.text();
-          const parsed = parseDocument(rawContent, entry.name);
-          const nextEntry = {
-            ...entry,
-            lastModified: file.lastModified,
-            parsedTitle: parsed.title,
-            frontmatter: parsed.frontmatter,
-          };
-          setActiveFile(nextEntry);
-          setCurrentFile(nextEntry);
-          setFiles((prev) =>
-            prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
-          );
-          setFileSyncState('saved');
-          onExternalChangeRef.current?.(parsed.body, parsed.title);
-          return;
-        }
-
-        const imported = await importDocumentFile(file);
-        setActiveFile(null);
-        setCurrentFile({
-          ...entry,
-          lastModified: file.lastModified,
-        });
-        setFileSyncState('idle');
-        onExternalChangeRef.current?.(imported.content, imported.title);
-      } catch (e) {
-        setFileSyncState('error');
-        setError(e instanceof Error ? e.message : '打开文件失败');
-      }
+      await restoreFileEntry(entry);
     },
-    [flushPendingWrite]
+    [flushPendingWrite, restoreFileEntry]
   );
 
   const startNewDraft = useCallback(async (currentDocument?: { title: string; content: string }) => {
@@ -594,6 +621,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         setActiveFile(entry);
         setCurrentFile(entry);
         setFileSyncState('saved');
+        void saveLastActiveFilePath(entry.name);
         onExternalChangeRef.current?.(parsed.body, parsed.title);
         return entry;
       } catch (e) {
