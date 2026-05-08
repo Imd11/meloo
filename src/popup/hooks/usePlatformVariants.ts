@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CanonicalDraft, PlatformVariant, PlatformVariantStatus } from '@/shared/adaptationTypes';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
-import { generateAllVariants } from '@/adaptation/adaptationEngine';
+import { generatePlatformVariantWithAI } from '@/adaptation/aiVariantGenerator';
+import { getPlatformAIContext } from '@/adaptation/platformAIContext';
 import { saveVariantCache, loadVariantCache, clearVariantCache } from '@/shared/storage';
 import { validateVariant } from '@/adaptation/validateVariant';
 import { allPlatformConfigs } from '@/platforms/configs';
@@ -17,11 +18,47 @@ interface UsePlatformVariantsOptions {
   selectedTargets?: Readonly<Record<string, PlatformTargetSelection>>;
 }
 
-interface PlatformVariantState {
-  variants: Map<string, PlatformVariant>;
-  sourceVersion: number;
-  isGenerating: boolean;
-}
+const MODEL_API_HEADERS = {
+  'Content-Type': 'application/json',
+  Authorization: 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012',
+};
+
+const fetchExternalResponse = async (url: string, init?: RequestInit): Promise<Response> => {
+  const method = init?.method ?? 'GET';
+  const headers = new Headers(init?.headers);
+  const body =
+    typeof init?.body === 'string'
+      ? init.body
+      : init?.body == null
+        ? undefined
+        : (() => {
+            throw new Error('Only string request bodies are supported for external fetches.');
+          })();
+
+  const response = await chrome.runtime.sendMessage({
+    type: 'external:fetch',
+    url,
+    init: {
+      method,
+      headers: Object.fromEntries(headers.entries()),
+      body,
+    },
+  });
+
+  if (!response) {
+    throw new Error('Background fetch returned no response.');
+  }
+
+  if (response.status === 0) {
+    throw new TypeError(response.error || 'Failed to fetch');
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+};
 
 export const usePlatformVariants = (
   options: UsePlatformVariantsOptions,
@@ -42,6 +79,9 @@ export const usePlatformVariants = (
 
   const generationTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const draftRef = useRef<CanonicalDraft | null>(null);
+  const selectedPlatformKey = JSON.stringify(options.selectedPlatformIds);
+  const imageDataKey = JSON.stringify(options.imageDataUrls);
+  const selectedTargetsKey = JSON.stringify(options.selectedTargets ?? {});
 
   // 构建 CanonicalDraft
   const buildDraft = useCallback((): CanonicalDraft => {
@@ -75,11 +115,24 @@ export const usePlatformVariants = (
       // 异步生成，不阻塞 UI
       void (async () => {
         try {
-          const targetIds = platformIds ?? [...options.selectedPlatformIds];
-          const newVariants = generateAllVariants({
-            draft,
-            targetPlatformIds: targetIds,
-          });
+          const targetIds = platformIds ?? [...draft.selectedPlatformIds];
+          const generatedEntries = await Promise.all(targetIds.map(async (platformId) => {
+            const platformConfig = allPlatformConfigs.find((config) => config.id === platformId);
+            const platformContext = getPlatformAIContext(platformId);
+            if (!platformConfig || !platformContext) return null;
+
+            const variant = await generatePlatformVariantWithAI({
+              draft,
+              platformConfig,
+              platformContext,
+              fetcher: fetchExternalResponse,
+              headers: MODEL_API_HEADERS,
+            });
+            return [platformId, variant] as const;
+          }));
+          const newVariants = new Map<string, PlatformVariant>(
+            generatedEntries.filter((entry): entry is readonly [string, PlatformVariant] => Boolean(entry)),
+          );
           let mergedVariantsForCache = new Map<string, PlatformVariant>();
 
           // 合并到现有 variants
@@ -122,7 +175,7 @@ export const usePlatformVariants = (
         }
       })();
     }, 1000); // 1 秒防抖
-  }, [buildDraft, options.selectedPlatformIds]);
+  }, [buildDraft]);
 
   // 监听变化自动触发
   useEffect(() => {
@@ -139,9 +192,9 @@ export const usePlatformVariants = (
     options.coverImageDataUrl,
     options.audioDataUrl,
     options.contentType,
-    JSON.stringify(options.imageDataUrls),
-    JSON.stringify(options.selectedTargets ?? {}),
-    ...options.selectedPlatformIds,
+    imageDataKey,
+    selectedTargetsKey,
+    selectedPlatformKey,
   ]);
 
   // 恢复缓存的 variants（页面刷新后）
@@ -155,7 +208,7 @@ export const usePlatformVariants = (
         setSourceVersion(cached.sourceVersion);
       }
     })();
-  }, [options.selectedPlatformIds]);
+  }, [selectedPlatformKey]);
 
   // 清理 timeout
   useEffect(() => {
