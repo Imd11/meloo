@@ -7,6 +7,7 @@ export const facebookConfig: PlatformConfig = {
   publishUrl: 'https://www.facebook.com/',
   cookieDomain: '.facebook.com',
   contentTypes: ['post'],
+  tabReuseUrlPatterns: ['*://www.facebook.com/*', '*://facebook.com/*'],
   selectors: {
     preClickTrigger: 'div[role="button"][tabindex="0"] span, [aria-label="Create a post"], [aria-label="创建帖子"], [aria-label="建立貼文"]',
     contentArea: 'div[data-lexical-editor="true"][role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]',

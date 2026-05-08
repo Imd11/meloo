@@ -30,4 +30,10 @@ describe('platform configs', () => {
       expect(c.selectors.titleInput).toBeTruthy();
     });
   });
+
+  it.each(['facebook', 'instagram'])('%s can reuse an existing signed-in tab', (platformId) => {
+    const config = allPlatformConfigs.find((c) => c.id === platformId);
+    expect(config?.execution?.preserveReusableTab).toBe(true);
+    expect(config?.tabReuseUrlPatterns?.length).toBeGreaterThan(0);
+  });
 });

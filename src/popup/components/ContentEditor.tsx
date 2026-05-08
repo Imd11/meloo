@@ -91,7 +91,6 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
   const [hoveredReviewBlockId, setHoveredReviewBlockId] = useState<string | null>(null);
   const [currentReviewIndex, setCurrentReviewIndex] = useState(0);
   const nextArticleMode: ArticleEditorMode = articleMode === 'visual' ? 'source' : 'visual';
-  const showFileNameLabel = Boolean(activeFileName);
   const statusLabel =
     fileSyncState === 'saving'
       ? t('editor.saving')
@@ -759,21 +758,6 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
             <div style={{ minWidth: 0, flex: 1 }}>
               {showOptionalPostTitle ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {showFileNameLabel && (
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: 'var(--c-fg-subtle)',
-                        lineHeight: 1.3,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {activeFileName}
-                    </div>
-                  )}
                   <input
                     type="text"
                     value={displayTitle}
@@ -796,21 +780,6 @@ export const ContentEditor: React.FC<ContentEditorProps> = ({
               </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {showFileNameLabel && (
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: 'var(--c-fg-subtle)',
-                        lineHeight: 1.3,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {activeFileName}
-                    </div>
-                  )}
                   <input
                     type="text"
                     value={displayTitle}

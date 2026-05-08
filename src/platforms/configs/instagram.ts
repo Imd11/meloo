@@ -7,6 +7,7 @@ export const instagramConfig: PlatformConfig = {
   publishUrl: 'https://www.instagram.com/',
   cookieDomain: '.instagram.com',
   contentTypes: ['post'],
+  tabReuseUrlPatterns: ['*://www.instagram.com/*', '*://instagram.com/*'],
   selectors: {
     preClickTrigger: 'a[role="link"] svg[aria-label="新帖子"], a[role="link"] svg[aria-label="New post"], a[role="link"] svg[aria-label="Create"], a[href="/create/select/"], a[href*="/create/"], div[role="button"][tabindex="0"]',
     contentArea: 'textarea[aria-label="Write a caption..."], textarea[aria-label*="caption"], div[role="textbox"][contenteditable="true"]',

@@ -3,8 +3,6 @@ import type { PlatformConfig } from '@/shared/types';
 import { allPlatformConfigs } from '@/platforms/configs';
 
 export const HIDDEN_PLATFORM_IDS = new Set([
-  'facebook',
-  'instagram',
   'wechat-post',
   'zsxq-post',
   'baijiahao-article',

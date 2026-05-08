@@ -15,7 +15,6 @@ const AUTH_COOKIES: Record<string, readonly string[]> = {
   twitter: ['auth_token'],
   xiaohongshu: ['web_session'],
   douban: ['dbcl2'],
-  maimai: ['token'],
   linkedin: ['li_at'],
   okjike: ['sid'],
   'zsxq-post': ['zsxq_access_token'],

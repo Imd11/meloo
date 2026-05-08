@@ -123,11 +123,13 @@ const MODEL_API_HEADERS = {
   'Content-Type': 'application/json',
   Authorization: 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012',
 };
+const CHAT_MODEL_ID = 'deepseek-v4-flash';
+const REASONER_MODEL_ID = 'deepseek-v4-pro';
 const TAVILY_API_URL = 'https://api.tavily.com/search';
 
 // DeepSeek 定价 (参考价格，实际以 API 文档为准)
-// deepseek-chat: $0.0015/1K tokens (input), $0.002/1K tokens (output)
-// deepseek-reasoner: $0.01/1K tokens (input), $0.06/1K tokens (output)
+// chat mode: $0.0015/1K tokens (input), $0.002/1K tokens (output)
+// reasoner mode: $0.01/1K tokens (input), $0.06/1K tokens (output)
 const COST_PER_1K_PROMPT_TOKENS = 0.0015;
 const COST_PER_1K_COMPLETION_TOKENS = 0.002;
 
@@ -833,7 +835,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         method: 'POST',
         headers: MODEL_API_HEADERS,
         body: JSON.stringify({
-          model: 'deepseek-chat',
+          model: CHAT_MODEL_ID,
           messages: [
             {
               role: 'system',
@@ -987,7 +989,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               method: 'POST',
               headers: MODEL_API_HEADERS,
               body: JSON.stringify({
-                model: 'deepseek-chat',
+                model: CHAT_MODEL_ID,
                 response_format: { type: 'json_object' },
                 messages: [
                   {
@@ -1144,7 +1146,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
       };
 
       try {
-        let selectedModel = selectedModelMode === 'reasoner' ? 'deepseek-reasoner' : 'deepseek-chat';
+        let selectedModel = selectedModelMode === 'reasoner' ? REASONER_MODEL_ID : CHAT_MODEL_ID;
         let useTools = false;
         let intent: 'TOOL' | 'REASON' | 'CHAT' = selectedModelMode === 'reasoner' ? 'REASON' : 'CHAT';
         const isWorkflowQuestion = isReviewWorkflowQuestion(userText);
@@ -1164,7 +1166,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
               method: 'POST',
               headers: MODEL_API_HEADERS,
               body: JSON.stringify({
-                model: 'deepseek-chat',
+                model: CHAT_MODEL_ID,
                 messages: [
                   { role: 'system', content: toolRouterPrompt },
                   { role: 'user', content: userText },
@@ -1187,7 +1189,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
         }
 
         if (useTools) {
-          selectedModel = 'deepseek-chat';
+          selectedModel = CHAT_MODEL_ID;
         }
 
         const requestPayload: any = {

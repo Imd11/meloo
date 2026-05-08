@@ -32,6 +32,8 @@ const MODEL_API_HEADERS = {
   'Content-Type': 'application/json',
   'Authorization': 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012'
 };
+const CHAT_MODEL_ID = 'deepseek-v4-flash';
+const REASONER_MODEL_ID = 'deepseek-v4-pro';
 const TAVILY_API_URL = 'https://api.tavily.com/search';
 const TAVILY_API_KEY = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_TAVILY_API_KEY || '';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1025,7 +1027,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
         method: 'POST',
         headers: MODEL_API_HEADERS,
         body: JSON.stringify({
-          model: 'deepseek-chat',
+          model: CHAT_MODEL_ID,
           messages: [
             { role: 'system', content: '请根据用户的提问和AI的回答，总结一个简短的对话标题（5-10个字）。只输出标题文本，不要包含任何标点符号或额外说明。' },
             { role: 'user', content: `用户：${firstUserMsg}\n\nAI：${firstAiMsg}` }
@@ -1374,7 +1376,7 @@ export const Mascot: React.FC<MascotProps> = ({ appContext }) => {
             method: 'POST',
             headers: MODEL_API_HEADERS,
             body: JSON.stringify({
-              model: 'deepseek-chat',
+              model: CHAT_MODEL_ID,
               response_format: { type: 'json_object' },
               messages: [
                 {
@@ -1509,7 +1511,7 @@ ${sourceContent || '（无）'}`
       method: 'POST',
       headers: MODEL_API_HEADERS,
       body: JSON.stringify({
-        model: 'deepseek-reasoner',
+        model: REASONER_MODEL_ID,
         stream: true,
         response_format: { type: 'json_object' },
         messages: [
@@ -1650,7 +1652,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
       method: 'POST',
       headers: MODEL_API_HEADERS,
       body: JSON.stringify({
-        model: 'deepseek-reasoner',
+        model: REASONER_MODEL_ID,
         stream: true,
         response_format: { type: 'json_object' },
         messages: [
@@ -1745,7 +1747,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
 
     try {
       // Intent Router: Decide whether to use Chat (V3, for tools) or Reasoner (R1, for complex thought)
-      let selectedModel = 'deepseek-chat';
+      let selectedModel = CHAT_MODEL_ID;
       let useTools = true;
       let intent: 'TOOL' | 'REASON' | 'CHAT' = 'CHAT';
       
@@ -1765,7 +1767,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
              method: 'POST',
              headers: MODEL_API_HEADERS,
              body: JSON.stringify({
-               model: 'deepseek-chat',
+               model: CHAT_MODEL_ID,
                messages: [
                  { role: 'system', content: routerPrompt },
                  { role: 'user', content: userText }
@@ -1781,7 +1783,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
                intent = detectedIntent;
              }
              if (intent === 'REASON') {
-               selectedModel = 'deepseek-reasoner';
+               selectedModel = REASONER_MODEL_ID;
                useTools = false; // Reasoner currently doesn't support tools well
              }
            }
@@ -2431,7 +2433,7 @@ ${executedSteps.map((step, idx) => `${idx + 1}. ${step.title} -> ${step.output} 
           method: 'POST',
           headers: MODEL_API_HEADERS,
           body: JSON.stringify({
-            model: 'deepseek-chat',
+            model: CHAT_MODEL_ID,
             response_format: { type: 'json_object' },
             messages: [
               { role: 'system', content: suggestionPrompt },

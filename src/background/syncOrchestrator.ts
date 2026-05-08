@@ -11,6 +11,7 @@ import {
 } from './tabManager';
 import { StatusTracker } from './statusTracker';
 import { appendSyncRecord, loadUserProfiles } from '@/shared/storage';
+import { getPostImageDataUrls } from './syncMedia';
 
 const tracker = new StatusTracker();
 let cancelled = false;
@@ -1861,7 +1862,16 @@ const syncOnePlatformWithTab = async (
       return;
     }
 
-    if (platformId === 'instagram' && jobHasMedia(job)) {
+    if (platformId === 'instagram' && getPostImageDataUrls(job, config.limits.imageCount).length === 0) {
+      tracker.update(platformId, {
+        state: 'failed',
+        error: 'Instagram 自动同步需要至少一张图片或封面图',
+      });
+      broadcastStatus(platformId);
+      return;
+    }
+
+    if (platformId === 'instagram') {
       const openResult = await runMainWorld<boolean>(
         mainWorldOpenInstagramCreateDialog,
         [config.waitCondition?.timeoutMs ?? 8_000],
@@ -1872,7 +1882,7 @@ const syncOnePlatformWithTab = async (
         return;
       }
 
-      const limitedImages = [...job.imageDataUrls].slice(0, config.limits.imageCount ?? job.imageDataUrls.length);
+      const limitedImages = getPostImageDataUrls(job, config.limits.imageCount);
       const selectResult = await runMainWorld<boolean>(
         mainWorldClickInstagramSelectFromComputer,
         [4_000],
@@ -1945,22 +1955,6 @@ const syncOnePlatformWithTab = async (
       }
 
       tracker.update(platformId, { state: 'failed', error: 'Instagram 已尝试带图发布，但未确认结果' });
-      broadcastStatus(platformId);
-      return;
-    }
-
-    if (platformId === 'instagram' && !job.autoPublish) {
-      const openResult = await runMainWorld<boolean>(
-        mainWorldOpenInstagramCreateDialog,
-        [config.waitCondition?.timeoutMs ?? 8_000],
-      );
-      if (openResult !== true) {
-        tracker.update(platformId, { state: 'failed', error: '未打开 Instagram 创建入口' });
-        broadcastStatus(platformId);
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 250));
-      tracker.update(platformId, { state: 'success' });
       broadcastStatus(platformId);
       return;
     }
@@ -2338,7 +2332,7 @@ const syncOnePlatformWithTab = async (
       return;
     }
 
-    if (platformId === 'facebook' && jobHasMedia(job)) {
+    if (platformId === 'facebook' && getPostImageDataUrls(job, config.limits.imageCount).length > 0) {
       const fillResult = await runMainWorld<boolean>(
         mainWorldOpenAndFillFacebookComposer,
         [
@@ -2356,7 +2350,7 @@ const syncOnePlatformWithTab = async (
         return;
       }
 
-      const limitedImages = [...job.imageDataUrls].slice(0, config.limits.imageCount ?? job.imageDataUrls.length);
+      const limitedImages = getPostImageDataUrls(job, config.limits.imageCount);
       const imageButtonReady = await runMainWorld<boolean>(
         mainWorldClickFacebookImageButton,
         [3_000],

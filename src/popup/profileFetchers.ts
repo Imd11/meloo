@@ -643,32 +643,6 @@ const fetchXiaoheihe: ProfileFetcher = async () => {
   };
 };
 
-const fetchMaimai: ProfileFetcher = async () => {
-  // Try API endpoint first (maimai.cn is SPA, HTML scraping is unreliable)
-  const data = await json('https://maimai.cn/sdk/web/account/get') as {
-    result?: string;
-    data?: { name?: string; avatar?: string; avatarUrl?: string };
-  } | null;
-  if (data?.data?.name) {
-    return {
-      username: data.data.name,
-      avatarUrl: await proxyImage(toHttps(data.data.avatar ?? data.data.avatarUrl), 'https://maimai.cn/'),
-    };
-  }
-
-  // Fallback to HTML scraping (SPA may embed initial state)
-  const page = await html('https://maimai.cn/web/profile');
-  if (!page) return null;
-  const nameMatch = page.match(/"name"\s*:\s*"([^"]{2,40})"/) ||
-    page.match(/"fullname"\s*:\s*"([^"]{2,40})"/);
-  const avatarMatch = page.match(/"avatarUrl"\s*:\s*"(https?:[^"]+)"/);
-  if (!nameMatch) return null;
-  return {
-    username: nameMatch[1],
-    avatarUrl: await proxyImage(toHttps(avatarMatch?.[1]), 'https://maimai.cn/'),
-  };
-};
-
 // ── Registry ──────────────────────────────────────────────────────────────
 
 /**
@@ -727,6 +701,4 @@ export const profileFetchers: Record<string, ProfileFetcher> = {
   'zsxq-post': fetchZsxq,
   // Xiaoheihe
   xiaoheihe: fetchXiaoheihe,
-  // Maimai
-  maimai: fetchMaimai,
 };
