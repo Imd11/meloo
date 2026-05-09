@@ -1,30 +1,34 @@
 import React from 'react';
-import type { PlatformVariant, PlatformVariantStatus } from '@/shared/adaptationTypes';
+import type { PlatformVariant } from '@/shared/adaptationTypes';
 import { VariantStatusIndicator } from './VariantStatusBar';
 import { allPlatformConfigs } from '@/platforms/configs';
 
 interface PlatformVariantTileProps {
-  variant: PlatformVariant;
+  platformId: string;
+  variant?: PlatformVariant;
+  isPending?: boolean;
   isSelected: boolean;
   onClick: () => void;
 }
 
 export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
+  platformId,
   variant,
+  isPending = false,
   isSelected,
   onClick,
 }) => {
-  const platformConfig = allPlatformConfigs.find((c) => c.id === variant.platformId);
-  const platformName = platformConfig?.name ?? variant.platformId;
+  const platformConfig = allPlatformConfigs.find((c) => c.id === platformId);
+  const platformName = platformConfig?.name ?? platformId;
   const platformIcon = platformConfig?.icon ?? '';
 
   // 正文预览（前 120-240 字）
-  const bodyPreview = variant.body.slice(0, 180) + (variant.body.length > 180 ? '...' : '');
+  const bodyPreview = variant ? variant.body.slice(0, 180) + (variant.body.length > 180 ? '...' : '') : '正在为这个平台准备专属版本...';
 
   // 字数统计
-  const wordCount = variant.body.length;
+  const wordCount = variant?.body.length ?? 0;
   const limit = platformConfig?.limits.textLength;
-  const wordCountDisplay = limit ? `${wordCount}/${limit}` : `${wordCount} 字`;
+  const wordCountDisplay = isPending ? '准备中' : limit ? `${wordCount}/${limit}` : `${wordCount} 字`;
 
   return (
     <div
@@ -41,7 +45,7 @@ export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
           ? '0 8px 18px color-mix(in srgb, var(--c-shadow-sm) 20%, transparent)'
           : 'none',
         transition: 'border-color .15s, background .15s, box-shadow .15s',
-        opacity: variant.status === 'skipped' ? 0.6 : 1,
+        opacity: variant?.status === 'skipped' ? 0.6 : 1,
       }}
     >
       {/* 头部：平台信息 + 状态 */}
@@ -59,7 +63,7 @@ export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
             {platformName}
           </span>
         </div>
-        <VariantStatusIndicator status={variant.status} />
+        <VariantStatusIndicator status={isPending ? 'generating' : variant?.status ?? 'idle'} />
       </div>
 
       {/* 原型标签 */}
@@ -71,12 +75,12 @@ export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
           padding: '2px 6px',
           borderRadius: 4,
         }}>
-          {variant.generatedFrom === 'rules' ? '规则生成' : variant.generatedFrom === 'llm' ? 'LLM 生成' : '混合生成'}
+          {isPending ? '正在生成' : variant?.generatedFrom === 'rules' ? '规则生成' : variant?.generatedFrom === 'llm' ? 'LLM 生成' : '混合生成'}
         </span>
       </div>
 
       {/* 标题预览 */}
-      {variant.title && (
+      {variant?.title && (
         <div style={{ marginBottom: 6 }}>
           <span style={{ fontSize: 11, color: 'var(--c-fg-muted)' }}>标题: </span>
           <span style={{ fontSize: 12, color: 'var(--c-fg)' }}>
@@ -102,7 +106,7 @@ export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
       </div>
 
       {/* 标签预览 */}
-      {variant.tags.length > 0 && (
+      {variant && variant.tags.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
           {variant.tags.slice(0, 3).map((tag, i) => (
             <span
@@ -139,12 +143,12 @@ export const PlatformVariantTile: React.FC<PlatformVariantTileProps> = ({
       }}>
         <span>字数: {wordCountDisplay}</span>
         <span>
-          封面: {variant.coverImageDataUrl ? '有' : '无'}
+          封面: {variant?.coverImageDataUrl ? '有' : '无'}
         </span>
       </div>
 
       {/* 问题提示 */}
-      {variant.issues.length > 0 && (
+      {variant && variant.issues.length > 0 && (
         <div style={{ marginTop: 8 }}>
           {variant.issues.slice(0, 2).map((issue, i) => (
             <div

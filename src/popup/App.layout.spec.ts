@@ -67,4 +67,20 @@ describe('App content column layout', () => {
     expect(tabButtonSource).toContain("boxShadow: selected ? '0 1px 6px var(--c-shadow-sm)' : 'none'");
     expect(tabButtonSource).not.toContain("background: selected ? 'var(--c-fg)'");
   });
+
+  it('lets the sync button open the distribution gallery before variants finish generating', () => {
+    const disabledIndex = source.indexOf('const syncButtonDisabled');
+    const disabledEnd = source.indexOf(';', disabledIndex);
+    const disabledSource = source.slice(disabledIndex, disabledEnd);
+    const handleSyncIndex = source.indexOf('const handleSync = () => {');
+    const handleSyncEnd = source.indexOf('};', handleSyncIndex);
+    const handleSyncSource = source.slice(handleSyncIndex, handleSyncEnd);
+
+    expect(disabledSource).toContain('!canSync');
+    expect(disabledSource).not.toContain('allSelectedPlatformsHaveVariants');
+    expect(source).not.toContain('const allSelectedPlatformsHaveVariants');
+    expect(handleSyncSource).toContain('setGalleryOpen(true)');
+    expect(handleSyncSource).not.toContain('variants.size > 0');
+    expect(source).not.toContain('const getPlatformJobContentType');
+  });
 });

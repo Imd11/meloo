@@ -68,7 +68,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
 
   // 按优先级排序平台
   const sortedPlatformIds = useMemo(() => {
-    const ids = Array.from(variants.keys()).filter((id) => selectedSet.has(id));
+    const ids = Array.from(selectedSet);
     return ids.sort((a, b) => {
       const statusA = variants.get(a)?.status ?? 'idle';
       const statusB = variants.get(b)?.status ?? 'idle';
@@ -109,11 +109,13 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
 
   // 计算统计
   const stats = useMemo(() => {
-    const counts = { total: 0, ready: 0, warning: 0, blocked: 0, skipped: 0 };
+    const counts = { total: selectedPlatformIds.length, ready: 0, warning: 0, blocked: 0, skipped: 0, pending: 0 };
     for (const platformId of selectedPlatformIds) {
       const variant = variants.get(platformId);
-      if (!variant) continue;
-      counts.total++;
+      if (!variant) {
+        counts.pending++;
+        continue;
+      }
       if (variant.status === 'ready' || variant.status === 'edited' || variant.status === 'locked') counts.ready++;
       if (variant.status === 'warning') counts.warning++;
       if (variant.status === 'blocked') counts.blocked++;
@@ -124,6 +126,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
 
   // 检查是否可以直接分发
   const canConfirm = stats.blocked === 0 &&
+    stats.pending === 0 &&
     !sortedPlatformIds.some((platformId) => variants.get(platformId)?.status === 'generating');
 
   // 构建 payloads 并确认分发
@@ -154,6 +157,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
   if (!isOpen) return null;
 
   const selectedVariant = selectedPlatformId ? variants.get(selectedPlatformId) : null;
+  const selectedPendingPlatformId = selectedPlatformId && !selectedVariant ? selectedPlatformId : null;
 
   return (
     <div
@@ -221,6 +225,11 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
                 有风险: <strong>{stats.warning}</strong>
               </span>
             )}
+            {stats.pending > 0 && (
+              <span style={{ color: 'var(--c-fg-muted)' }}>
+                准备中: <strong>{stats.pending}</strong>
+              </span>
+            )}
             {stats.blocked > 0 && (
               <span style={{ color: '#ef4444' }}>
                 阻塞: <strong>{stats.blocked}</strong>
@@ -253,11 +262,12 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
           }}>
             {sortedPlatformIds.map((platformId) => {
               const variant = variants.get(platformId);
-              if (!variant) return null;
               return (
                 <PlatformVariantTile
                   key={platformId}
+                  platformId={platformId}
                   variant={variant}
+                  isPending={!variant}
                   isSelected={platformId === selectedPlatformId}
                   onClick={() => setSelectedPlatformId(platformId)}
                 />
@@ -277,6 +287,43 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
                 onUnlock={() => onUnlockVariant(selectedPlatformId)}
                 onEdit={(updates) => onUpdateVariant(selectedPlatformId, updates)}
               />
+            </div>
+          )}
+          {selectedPendingPlatformId && (
+            <div style={{
+              width: 400,
+              flexShrink: 0,
+              borderLeft: '1px solid var(--c-border)',
+              background: 'var(--c-panel)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+            }}>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-fg)', marginBottom: 8 }}>
+                  正在准备平台版本
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--c-fg-muted)', lineHeight: 1.6 }}>
+                  这个平台的内容还在生成。你可以先停留在这里，生成完成后会自动显示最终版本。
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRegenerateVariant(selectedPendingPlatformId)}
+                  style={{
+                    marginTop: 16,
+                    padding: '8px 14px',
+                    borderRadius: 8,
+                    border: '1px solid var(--c-border)',
+                    background: 'var(--c-surface)',
+                    color: 'var(--c-fg)',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                  }}
+                >
+                  重新准备
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -315,6 +362,11 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
             {stats.blocked > 0 && (
               <span style={{ fontSize: 12, color: '#ef4444' }}>
                 存在阻塞问题，无法分发
+              </span>
+            )}
+            {stats.pending > 0 && (
+              <span style={{ fontSize: 12, color: 'var(--c-fg-muted)' }}>
+                还有平台版本正在准备
               </span>
             )}
             <button

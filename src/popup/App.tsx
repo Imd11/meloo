@@ -538,14 +538,6 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
 const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/meloo-icon-48.png');
 const EDITOR_CONTENT_TYPE: ContentType = 'article';
 
-const getPlatformJobContentType = (platformId: string): ContentType => {
-  const config = allPlatformConfigs.find((platform) => platform.id === platformId);
-  if (!config) return 'article';
-  if (config.contentTypes.includes('post')) return 'post';
-  if (config.contentTypes.includes('podcast')) return 'podcast';
-  return 'article';
-};
-
 const buildImportedDraftBaseName = (rawTitle: string) => {
   const cleaned = rawTitle
     .replace(/[\\/:*?"<>|]/g, ' ')
@@ -668,7 +660,7 @@ export const App: React.FC = () => {
     selectedTargets,
     enabled: activeFile === null,
   });
-  const { syncing, statuses, startSync, startSyncAdapted } = useSyncState();
+  const { syncing, statuses, startSyncAdapted } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
 
   // Platform variants hook for adaptation layer
@@ -728,10 +720,8 @@ export const App: React.FC = () => {
     return config?.targetSelection?.required;
   });
   const missingRequiredTargets = requiredTargetPlatformIds.filter((platformId) => !selectedTargets[platformId]?.id);
-  const allSelectedPlatformsHaveVariants = selectedPlatforms.every((platformId) => variants.has(platformId));
-
   const canSync = !syncing && selectedPlatforms.length > 0 && content.trim().length > 0 && missingRequiredTargets.length === 0;
-  const syncButtonDisabled = !canSync || !allSelectedPlatformsHaveVariants;
+  const syncButtonDisabled = !canSync;
   const countSuffix = selectedPlatforms.length > 0
     ? t('action.countSuffix', { count: selectedPlatforms.length })
     : '';
@@ -846,37 +836,8 @@ export const App: React.FC = () => {
     setContent(importedContent);
   };
 
-  const handleSync = async () => {
-    // Gallery 模式：打开 Gallery 让用户确认
-    if (variants.size > 0) {
-      setGalleryOpen(true);
-      return;
-    }
-
-    // 兜底：直接分发（当没有 variants 时）
-    const groupedPlatformIds = selectedPlatforms.reduce<Record<string, string[]>>((groups, platformId) => {
-      const groupContentType = getPlatformJobContentType(platformId);
-      const key = groupContentType;
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(platformId);
-      return groups;
-    }, {});
-
-    const jobs = Object.entries(groupedPlatformIds).map(([groupContentType, platformIds]) => ({
-      id: crypto.randomUUID(),
-      contentType: groupContentType as ContentType,
-      title: title || undefined,
-      content,
-      coverImageDataUrl,
-      imageDataUrls,
-      audioDataUrl,
-      platformIds,
-      targets: selectedTargets,
-      autoPublish,
-    }));
-
-    await startSync(jobs);
-    await clearDraft();
+  const handleSync = () => {
+    setGalleryOpen(true);
   };
 
   // AI Workspace Controller - defined after all referenced functions
