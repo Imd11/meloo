@@ -30,15 +30,16 @@ describe('App content column layout', () => {
     expect(articleImporterIndex).toBeGreaterThan(createModalIndex);
   });
 
-  it('gives the app tagline enough contrast from the ambient background', () => {
+  it('renders the app tagline as a refined glass pill instead of a flat tinted badge', () => {
     const taglineIndex = source.indexOf("t('app.tagline')");
     const taglineStyleStart = source.lastIndexOf('<span style={{', taglineIndex);
     const taglineStyleEnd = source.indexOf("}}>{t('app.tagline')}</span>", taglineIndex);
     const taglineStyle = source.slice(taglineStyleStart, taglineStyleEnd);
 
-    expect(taglineStyle).toContain("background: 'color-mix");
-    expect(taglineStyle).toContain("boxShadow: '0 1px 8px");
-    expect(taglineStyle).toContain("color: 'var(--c-fg-muted)'");
+    expect(taglineStyle).toContain("background: 'linear-gradient");
+    expect(taglineStyle).toContain("boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.38)");
+    expect(taglineStyle).toContain("color: 'color-mix(in srgb, var(--c-fg) 72%, var(--c-fg-muted) 28%)'");
+    expect(taglineStyle).not.toContain("background: 'color-mix(in srgb, var(--c-panel)");
   });
 
   it('uses a light segmented tabs style in the create content modal', () => {

@@ -1196,13 +1196,14 @@ export const App: React.FC = () => {
             <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-fg)' }}>Meloo</span>
             <span style={{
               fontSize: 11,
-              color: 'var(--c-fg-muted)',
+              fontWeight: 500,
+              color: 'color-mix(in srgb, var(--c-fg) 72%, var(--c-fg-muted) 28%)',
               padding: '3px 9px',
-              border: '1px solid color-mix(in srgb, var(--c-border) 78%, var(--c-fg-muted) 22%)',
+              border: '1px solid rgba(255, 255, 255, 0.42)',
               borderRadius: 20,
-              background: 'color-mix(in srgb, var(--c-panel) 76%, var(--c-surface) 24%)',
-              boxShadow: '0 1px 8px var(--c-shadow-sm)',
-              backdropFilter: 'blur(10px)',
+              background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.18))',
+              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 6px 18px rgba(0, 0, 0, 0.08)',
+              backdropFilter: 'blur(14px) saturate(140%)',
             }}>{t('app.tagline')}</span>
           </div>
 
