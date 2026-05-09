@@ -1195,16 +1195,35 @@ export const App: React.FC = () => {
             />
             <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-fg)' }}>Meloo</span>
             <span style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              overflow: 'hidden',
               fontSize: 11,
-              fontWeight: 500,
-              color: 'color-mix(in srgb, var(--c-fg) 72%, var(--c-fg-muted) 28%)',
-              padding: '3px 9px',
-              border: '1px solid rgba(255, 255, 255, 0.42)',
-              borderRadius: 20,
-              background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.18))',
-              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 6px 18px rgba(0, 0, 0, 0.08)',
-              backdropFilter: 'blur(14px) saturate(140%)',
-            }}>{t('app.tagline')}</span>
+              fontWeight: 560,
+              color: 'rgba(255, 255, 255, 0.82)',
+              lineHeight: 1,
+              padding: '5px 10px',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              borderRadius: 999,
+              background: 'linear-gradient(180deg, rgba(25, 28, 36, 0.9), rgba(34, 37, 46, 0.78))',
+              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 22px rgba(11, 16, 28, 0.14)',
+              backdropFilter: 'blur(12px) saturate(135%)',
+            }}>
+              {t('app.tagline')}
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: 12,
+                  right: 12,
+                  bottom: -1,
+                  height: 1,
+                  background: 'linear-gradient(90deg, transparent, rgba(91, 141, 255, 0.88), rgba(68, 213, 255, 0.72), transparent)',
+                  boxShadow: '0 0 14px rgba(68, 213, 255, 0.52)',
+                }}
+              />
+            </span>
           </div>
 
           {/* Right actions */}

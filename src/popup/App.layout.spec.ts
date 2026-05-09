@@ -30,16 +30,21 @@ describe('App content column layout', () => {
     expect(articleImporterIndex).toBeGreaterThan(createModalIndex);
   });
 
-  it('renders the app tagline as a refined glass pill instead of a flat tinted badge', () => {
+  it('renders the app tagline as an Aceternity-inspired pill with a bottom light', () => {
     const taglineIndex = source.indexOf("t('app.tagline')");
     const taglineStyleStart = source.lastIndexOf('<span style={{', taglineIndex);
-    const taglineStyleEnd = source.indexOf("}}>{t('app.tagline')}</span>", taglineIndex);
+    const taglineStyleEnd = source.indexOf("}}>", taglineStyleStart);
     const taglineStyle = source.slice(taglineStyleStart, taglineStyleEnd);
+    const taglineMarkupEnd = source.indexOf('</span>', taglineIndex);
+    const taglineMarkup = source.slice(taglineStyleStart, taglineMarkupEnd);
 
-    expect(taglineStyle).toContain("background: 'linear-gradient");
-    expect(taglineStyle).toContain("boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.38)");
-    expect(taglineStyle).toContain("color: 'color-mix(in srgb, var(--c-fg) 72%, var(--c-fg-muted) 28%)'");
-    expect(taglineStyle).not.toContain("background: 'color-mix(in srgb, var(--c-panel)");
+    expect(taglineStyle).toContain("position: 'relative'");
+    expect(taglineStyle).toContain("overflow: 'hidden'");
+    expect(taglineStyle).toContain("background: 'linear-gradient(180deg");
+    expect(taglineStyle).toContain("boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.16)");
+    expect(taglineMarkup).toContain('aria-hidden="true"');
+    expect(taglineMarkup).toContain("bottom: -1");
+    expect(taglineMarkup).toContain("background: 'linear-gradient(90deg, transparent");
   });
 
   it('uses a light segmented tabs style in the create content modal', () => {
