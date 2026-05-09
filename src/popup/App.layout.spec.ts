@@ -30,20 +30,24 @@ describe('App content column layout', () => {
     expect(articleImporterIndex).toBeGreaterThan(createModalIndex);
   });
 
-  it('renders the app tagline as an Aceternity-inspired pill with a bottom light', () => {
+  it('renders the app tagline as an Aceternity-style launch badge', () => {
     const taglineIndex = source.indexOf("t('app.tagline')");
     const taglineStyleStart = source.lastIndexOf('<span style={{', taglineIndex);
     const taglineStyleEnd = source.indexOf("}}>", taglineStyleStart);
     const taglineStyle = source.slice(taglineStyleStart, taglineStyleEnd);
-    const taglineMarkupEnd = source.indexOf('</span>', taglineIndex);
+    const taglineMarkupEnd = source.indexOf('{/* Right actions */}', taglineIndex);
     const taglineMarkup = source.slice(taglineStyleStart, taglineMarkupEnd);
 
     expect(taglineStyle).toContain("position: 'relative'");
+    expect(taglineStyle).toContain("gap: 7");
     expect(taglineStyle).toContain("overflow: 'hidden'");
-    expect(taglineStyle).toContain("background: 'linear-gradient(180deg");
-    expect(taglineStyle).toContain("boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.16)");
+    expect(taglineStyle).toContain("border: '2px solid rgba(60, 69, 91, 0.92)'");
+    expect(taglineStyle).toContain("background: 'linear-gradient(180deg, #05070d 0%, #090b12 100%)'");
+    expect(taglineStyle).toContain("boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)");
+    expect(taglineMarkup).toContain('>✦</span>');
+    expect(taglineMarkup).toContain('>↗</span>');
     expect(taglineMarkup).toContain('aria-hidden="true"');
-    expect(taglineMarkup).toContain("bottom: -1");
+    expect(taglineMarkup).toContain("bottom: 0");
     expect(taglineMarkup).toContain("background: 'linear-gradient(90deg, transparent");
   });
 
