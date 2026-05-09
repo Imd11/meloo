@@ -1195,9 +1195,14 @@ export const App: React.FC = () => {
             />
             <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--c-fg)' }}>Meloo</span>
             <span style={{
-              fontSize: 11, color: 'var(--c-fg-subtle)',
-              padding: '2px 8px', border: '1px solid var(--c-border)',
+              fontSize: 11,
+              color: 'var(--c-fg-muted)',
+              padding: '3px 9px',
+              border: '1px solid color-mix(in srgb, var(--c-border) 78%, var(--c-fg-muted) 22%)',
               borderRadius: 20,
+              background: 'color-mix(in srgb, var(--c-panel) 76%, var(--c-surface) 24%)',
+              boxShadow: '0 1px 8px var(--c-shadow-sm)',
+              backdropFilter: 'blur(10px)',
             }}>{t('app.tagline')}</span>
           </div>
 

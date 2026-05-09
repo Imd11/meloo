@@ -29,4 +29,15 @@ describe('App content column layout', () => {
     expect(createModalIndex).toBeGreaterThan(contentEditorIndex);
     expect(articleImporterIndex).toBeGreaterThan(createModalIndex);
   });
+
+  it('gives the app tagline enough contrast from the ambient background', () => {
+    const taglineIndex = source.indexOf("t('app.tagline')");
+    const taglineStyleStart = source.lastIndexOf('<span style={{', taglineIndex);
+    const taglineStyleEnd = source.indexOf("}}>{t('app.tagline')}</span>", taglineIndex);
+    const taglineStyle = source.slice(taglineStyleStart, taglineStyleEnd);
+
+    expect(taglineStyle).toContain("background: 'color-mix");
+    expect(taglineStyle).toContain("boxShadow: '0 1px 8px");
+    expect(taglineStyle).toContain("color: 'var(--c-fg-muted)'");
+  });
 });
