@@ -90,9 +90,9 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, vari
     }}>
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-        alignItems: 'center',
-        gap: 10,
+        gridTemplateColumns: variant === 'embedded' ? '1fr' : 'auto minmax(0, 1fr) auto',
+        alignItems: variant === 'embedded' ? 'stretch' : 'center',
+        gap: variant === 'embedded' ? 12 : 10,
       }}>
         <div style={{
           display: 'inline-flex',
@@ -103,11 +103,11 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, vari
           <div style={{ color: 'var(--c-fg-muted)', flexShrink: 0 }}>
             <LinkIcon />
           </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)', lineHeight: 1.05 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-fg)', lineHeight: 1.05 }}>
               {t('import.link')}
-              </div>
             </div>
+          </div>
         </div>
         <input
           type="url"
@@ -150,6 +150,8 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, vari
             justifyContent: 'center',
             height: 40,
             padding: '0 16px',
+            width: variant === 'embedded' ? 'fit-content' : undefined,
+            justifySelf: variant === 'embedded' ? 'end' : undefined,
             borderRadius: 10,
             fontSize: 12.5, fontWeight: 600,
             border: 'none',

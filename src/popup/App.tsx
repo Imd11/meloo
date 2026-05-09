@@ -347,18 +347,20 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
     return (
       <button
         type="button"
+        aria-pressed={selected}
         onClick={() => setMode(tabMode)}
         style={{
           flex: 1,
-          height: 34,
-          border: 'none',
-          borderRadius: 7,
-          background: selected ? 'var(--c-surface)' : 'transparent',
-          color: selected ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+          height: 38,
+          border: selected ? '1px solid var(--c-fg)' : '1px solid transparent',
+          borderRadius: 8,
+          background: selected ? 'var(--c-fg)' : 'transparent',
+          color: selected ? 'var(--c-surface)' : 'var(--c-fg-muted)',
           fontSize: 12.5,
-          fontWeight: selected ? 600 : 500,
+          fontWeight: 700,
           cursor: 'pointer',
-          boxShadow: selected ? '0 1px 4px var(--c-shadow-sm)' : 'none',
+          boxShadow: selected ? '0 3px 10px var(--c-shadow-sm)' : 'none',
+          transition: 'background .15s, color .15s, border-color .15s, box-shadow .15s',
         }}
       >
         {label}
@@ -436,92 +438,95 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
             display: 'flex',
             gap: 4,
             padding: 4,
-            borderRadius: 10,
+            borderRadius: 12,
             background: 'var(--c-elevated)',
+            border: '1px solid var(--c-border)',
             marginBottom: 18,
           }}>
             {tabButton('file', t('fileTree.newFile'))}
             {tabButton('import', t('import.link'))}
           </div>
 
-          {mode === 'file' ? (
-            <div>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--c-fg)', marginBottom: 8 }}>
-                {t('createContent.fileName')}
-              </label>
-              <input
-                ref={inputRef}
-                value={fileName}
-                onChange={(event) => setFileName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') void createFile();
-                }}
-                placeholder={t('fileTree.fileNamePlaceholder')}
-                style={{
-                  width: '100%',
-                  height: 42,
-                  padding: '0 12px',
-                  boxSizing: 'border-box',
-                  border: '1px solid var(--c-border)',
-                  borderRadius: 9,
-                  background: 'var(--c-surface)',
-                  color: 'var(--c-fg)',
-                  fontSize: 13,
-                  outline: 'none',
-                }}
-              />
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                marginTop: 18,
-              }}>
-                <span style={{ fontSize: 11.5, color: 'var(--c-fg-subtle)' }}>
-                  {t('fileTree.createHint')}
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    style={{
-                      height: 34,
-                      padding: '0 13px',
-                      borderRadius: 8,
-                      border: '1px solid var(--c-border)',
-                      background: 'transparent',
-                      color: 'var(--c-fg-muted)',
-                      cursor: 'pointer',
-                      fontSize: 12.5,
-                    }}
-                  >
-                    {t('fileTree.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!fileName.trim() || isCreating}
-                    onClick={() => void createFile()}
-                    style={{
-                      height: 34,
-                      padding: '0 14px',
-                      borderRadius: 8,
-                      border: 'none',
-                      background: isCreating ? 'var(--c-fg-subtle)' : 'var(--c-fg)',
-                      color: 'var(--c-surface)',
-                      cursor: !fileName.trim() || isCreating ? 'default' : 'pointer',
-                      opacity: !fileName.trim() ? 0.6 : 1,
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {isCreating ? t('fileTree.creating') : t('fileTree.createFile')}
-                  </button>
+          <div style={{ minHeight: 132 }}>
+            {mode === 'file' ? (
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--c-fg)', marginBottom: 8 }}>
+                  {t('createContent.fileName')}
+                </label>
+                <input
+                  ref={inputRef}
+                  value={fileName}
+                  onChange={(event) => setFileName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void createFile();
+                  }}
+                  placeholder={t('fileTree.fileNamePlaceholder')}
+                  style={{
+                    width: '100%',
+                    height: 42,
+                    padding: '0 12px',
+                    boxSizing: 'border-box',
+                    border: '1px solid var(--c-border)',
+                    borderRadius: 9,
+                    background: 'var(--c-surface)',
+                    color: 'var(--c-fg)',
+                    fontSize: 13,
+                    outline: 'none',
+                  }}
+                />
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  marginTop: 18,
+                }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--c-fg-subtle)' }}>
+                    {t('fileTree.createHint')}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      style={{
+                        height: 34,
+                        padding: '0 13px',
+                        borderRadius: 8,
+                        border: '1px solid var(--c-border)',
+                        background: 'transparent',
+                        color: 'var(--c-fg-muted)',
+                        cursor: 'pointer',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      {t('fileTree.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!fileName.trim() || isCreating}
+                      onClick={() => void createFile()}
+                      style={{
+                        height: 34,
+                        padding: '0 14px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: isCreating ? 'var(--c-fg-subtle)' : 'var(--c-fg)',
+                        color: 'var(--c-surface)',
+                        cursor: !fileName.trim() || isCreating ? 'default' : 'pointer',
+                        opacity: !fileName.trim() ? 0.6 : 1,
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                      }}
+                    >
+                      {isCreating ? t('fileTree.creating') : t('fileTree.createFile')}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : (
-            importer
-          )}
+            ) : (
+              importer
+            )}
+          </div>
         </div>
       </div>
     </div>
