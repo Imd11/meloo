@@ -14,7 +14,7 @@ interface FileTreeProps {
   onBind: () => void;
   onUnbind: () => void;
   onOpenFile: (entry: FileEntry) => void;
-  onCreateFile: (name: string, parentPath?: string) => Promise<boolean> | boolean;
+  onOpenCreateDialog: (parentPath: string) => void;
   onCreateFolder: (name: string, parentPath?: string) => Promise<string | null> | string | null;
   onDeleteFile: (entry: FileEntry) => void;
   onRenameFile: (entry: FileEntry, newName: string) => void;
@@ -49,6 +49,9 @@ type TreeNode = FolderNode | FileNode;
 
 const selectedRowBackground = 'color-mix(in srgb, var(--c-elevated) 84%, var(--c-surface) 16%)';
 const selectedRowHoverBackground = 'color-mix(in srgb, var(--c-elevated) 88%, var(--c-surface) 12%)';
+const treeIndentPx = 16;
+const rowHorizontalPaddingPx = 4;
+const folderToggleSlotPx = 20;
 
 const buildTree = (files: FileEntry[], folders: string[]): TreeNode[] => {
   const root: FolderNode = { kind: 'folder', name: '', path: '', children: [] };
@@ -259,15 +262,29 @@ const FileItem: React.FC<FileItemProps> = ({ entry, isActive, depth, onOpen, onD
       className="ft-item-row"
       data-selected={isActive ? 'true' : 'false'}
       style={{
-        display: 'flex', alignItems: 'center', gap: 6,
-        padding: '6px 10px', cursor: 'pointer',
-        borderRadius: 8, margin: '1px 4px',
-        paddingLeft: 10 + depth * 16,
+        width: 'calc(100% - 8px)',
+        margin: '1px 4px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '0 4px',
+        paddingLeft: rowHorizontalPaddingPx + depth * treeIndentPx,
+        borderRadius: 8,
+        cursor: 'pointer',
+        boxSizing: 'border-box',
         background: isActive ? selectedRowBackground : 'transparent',
         transition: 'background .12s ease',
         position: 'relative',
       }}
     >
+      <span
+        aria-hidden="true"
+        style={{
+          width: folderToggleSlotPx,
+          height: 28,
+          flexShrink: 0,
+        }}
+      />
       {/* file icon */}
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
         style={{ flexShrink: 0, color: isActive ? 'var(--c-fg-muted)' : 'var(--c-fg-subtle)' }}>
@@ -479,10 +496,12 @@ const FolderItem: React.FC<FolderItemProps> = ({
         alignItems: 'center',
         gap: 4,
         padding: '0 4px',
+        paddingLeft: rowHorizontalPaddingPx + depth * treeIndentPx,
         borderRadius: 8,
         background: isSelected ? selectedRowBackground : 'transparent',
         transition: 'background .12s ease',
         position: 'relative',
+        boxSizing: 'border-box',
       }}
       title={path}
     >
@@ -493,7 +512,7 @@ const FolderItem: React.FC<FolderItemProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          width: 20,
+          width: folderToggleSlotPx,
           height: 28,
           flexShrink: 0,
           border: 'none',
@@ -530,7 +549,6 @@ const FolderItem: React.FC<FolderItemProps> = ({
           alignItems: 'center',
           gap: 6,
           padding: '6px 10px 6px 0',
-          paddingLeft: depth * 16,
           border: 'none',
           background: 'transparent',
           color: 'var(--c-fg)',
@@ -632,11 +650,11 @@ const UnlinkIcon = () => (
 export const FileTree: React.FC<FileTreeProps> = ({
   dirHandle, files, folders, activeFile, permState,
   isLoading, error,
-  onBind, onUnbind, onOpenFile, onCreateFile, onCreateFolder, onDeleteFile, onRenameFile, onDeleteFolder, onRenameFolder, onRequestPermission,
+  onBind, onUnbind, onOpenFile, onOpenCreateDialog, onCreateFolder, onDeleteFile, onRenameFile, onDeleteFolder, onRenameFolder, onRequestPermission,
 }) => {
   const { t } = useI18n();
   const fileListScroll = useAutoHideScrollbar();
-  const [createMode, setCreateMode] = useState<'file' | 'folder' | null>(null);
+  const [createMode, setCreateMode] = useState<'folder' | null>(null);
   const [createName, setCreateName] = useState('');
   const [isCreatingItem, setIsCreatingItem] = useState(false);
   const [createFeedback, setCreateFeedback] = useState<string | null>(null);
@@ -713,16 +731,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
     if (!name || !createMode || isCreatingItem) return;
 
     setIsCreatingItem(true);
-    if (createMode === 'file') {
-      const ok = await onCreateFile(name, selectedFolderPath);
-      setIsCreatingItem(false);
-      if (!ok) return;
-      setCreateMode(null);
-      setCreateName('');
-      resetCreateFeedback(t('fileTree.createdFile', { name: name.endsWith('.md') ? name : `${name}.md` }));
-      return;
-    }
-
     const folderPath = await onCreateFolder(name, selectedFolderPath);
     setIsCreatingItem(false);
     if (!folderPath) return;
@@ -834,10 +842,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
           {isBound && (
             <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
               <button
-                onClick={() => {
-                  setCreateFeedback(null);
-                  setCreateMode('file');
-                }}
+                onClick={() => onOpenCreateDialog(selectedFolderPath)}
                 title={t('fileTree.newFile')}
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -1000,7 +1005,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
           {/* State C: Bound & granted */}
           {isBound && (
             <>
-              {/* New file input */}
+              {/* New folder input */}
               {createMode && (
                 <div style={{ padding: '4px 10px 6px' }}>
                   <div
@@ -1025,7 +1030,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
                           setCreateName('');
                         }
                       }}
-                      placeholder={createMode === 'file' ? t('fileTree.fileNamePlaceholder') : t('fileTree.folderNamePlaceholder')}
+                      placeholder={t('fileTree.folderNamePlaceholder')}
                       style={{
                         width: '100%', fontSize: 12, padding: '7px 10px',
                         border: '1px solid var(--c-fg-muted)',
@@ -1080,7 +1085,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
                             opacity: !createName.trim() ? 0.6 : 1,
                           }}
                         >
-                          {isCreatingItem ? t('fileTree.creating') : createMode === 'file' ? t('fileTree.createFile') : t('fileTree.createFolder')}
+                          {isCreatingItem ? t('fileTree.creating') : t('fileTree.createFolder')}
                         </button>
                       </div>
                     </div>

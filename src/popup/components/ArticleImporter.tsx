@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 
 interface ArticleImporterProps {
   onImport: (title: string, content: string) => Promise<void> | void;
+  variant?: 'panel' | 'embedded';
 }
 
 type Status = 'idle' | 'loading' | 'success' | 'error';
@@ -29,7 +30,7 @@ const CheckIcon = () => (
   </svg>
 );
 
-export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) => {
+export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport, variant = 'panel' }) => {
   const { t } = useI18n();
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<Status>('idle');
@@ -66,7 +67,7 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) =>
   };
 
   const applyImportHover = (button: HTMLButtonElement) => {
-    if (!canImport || status === 'loading') return;
+    if (!canImport) return;
     button.style.opacity = '0.92';
     button.style.transform = 'translateY(-1px)';
   };
@@ -78,12 +79,12 @@ export const ArticleImporter: React.FC<ArticleImporterProps> = ({ onImport }) =>
 
   return (
     <div style={{
-      background: 'var(--c-panel)',
-      border: `1px solid ${status === 'error' ? 'var(--c-danger)' : 'var(--c-border)'}`,
-      borderRadius: 12,
-      padding: '10px 14px',
+      background: variant === 'panel' ? 'var(--c-panel)' : 'transparent',
+      border: variant === 'panel' ? `1px solid ${status === 'error' ? 'var(--c-danger)' : 'var(--c-border)'}` : 'none',
+      borderRadius: variant === 'panel' ? 12 : 0,
+      padding: variant === 'panel' ? '10px 14px' : 0,
       transition: 'border-color .2s, box-shadow .2s',
-      boxShadow: status === 'success'
+      boxShadow: variant === 'panel' && status === 'success'
         ? '0 0 0 1px color-mix(in srgb, var(--c-fg) 8%, transparent)'
         : 'none',
     }}>

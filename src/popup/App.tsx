@@ -289,6 +289,245 @@ const LanguagePicker: React.FC<{
   );
 };
 
+type CreateContentMode = 'file' | 'import';
+
+interface CreateContentModalProps {
+  open: boolean;
+  folderLabel: string;
+  importer: React.ReactNode;
+  onClose: () => void;
+  onCreateFile: (name: string) => Promise<boolean> | boolean;
+}
+
+const CreateContentModal: React.FC<CreateContentModalProps> = ({
+  open,
+  folderLabel,
+  importer,
+  onClose,
+  onCreateFile,
+}) => {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<CreateContentMode>('file');
+  const [fileName, setFileName] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setMode('file');
+    setFileName('');
+  }, [open]);
+
+  useEffect(() => {
+    if (open && mode === 'file') inputRef.current?.focus();
+  }, [mode, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [onClose, open]);
+
+  if (!open) return null;
+
+  const createFile = async () => {
+    const nextName = fileName.trim();
+    if (!nextName || isCreating) return;
+    setIsCreating(true);
+    const ok = await onCreateFile(nextName);
+    setIsCreating(false);
+    if (ok) onClose();
+  };
+
+  const tabButton = (tabMode: CreateContentMode, label: string) => {
+    const selected = mode === tabMode;
+    return (
+      <button
+        type="button"
+        onClick={() => setMode(tabMode)}
+        style={{
+          flex: 1,
+          height: 34,
+          border: 'none',
+          borderRadius: 7,
+          background: selected ? 'var(--c-surface)' : 'transparent',
+          color: selected ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+          fontSize: 12.5,
+          fontWeight: selected ? 600 : 500,
+          cursor: 'pointer',
+          boxShadow: selected ? '0 1px 4px var(--c-shadow-sm)' : 'none',
+        }}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <div
+      role="presentation"
+      onMouseDown={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 500,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+        background: 'rgba(32, 30, 27, 0.24)',
+        backdropFilter: 'blur(8px)',
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('createContent.title')}
+        onMouseDown={(event) => event.stopPropagation()}
+        style={{
+          width: 'min(520px, 100%)',
+          borderRadius: 14,
+          background: 'var(--c-panel)',
+          border: '1px solid var(--c-border)',
+          boxShadow: '0 22px 70px rgba(0, 0, 0, 0.22)',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{
+          padding: '18px 20px 14px',
+          borderBottom: '1px solid var(--c-border)',
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: 12,
+        }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h3 style={{ margin: 0, fontSize: 17, lineHeight: 1.25, color: 'var(--c-fg)' }}>
+              {t('createContent.title')}
+            </h3>
+            <p style={{ margin: '6px 0 0', fontSize: 12.5, color: 'var(--c-fg-muted)' }}>
+              {t('fileTree.currentDir', { name: folderLabel })}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('fileTree.cancel')}
+            style={{
+              width: 30,
+              height: 30,
+              border: 'none',
+              borderRadius: 8,
+              background: 'transparent',
+              color: 'var(--c-fg-muted)',
+              cursor: 'pointer',
+              fontSize: 20,
+              lineHeight: '30px',
+            }}
+          >
+            ×
+          </button>
+        </div>
+
+        <div style={{ padding: 20 }}>
+          <div style={{
+            display: 'flex',
+            gap: 4,
+            padding: 4,
+            borderRadius: 10,
+            background: 'var(--c-elevated)',
+            marginBottom: 18,
+          }}>
+            {tabButton('file', t('fileTree.newFile'))}
+            {tabButton('import', t('import.link'))}
+          </div>
+
+          {mode === 'file' ? (
+            <div>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--c-fg)', marginBottom: 8 }}>
+                {t('createContent.fileName')}
+              </label>
+              <input
+                ref={inputRef}
+                value={fileName}
+                onChange={(event) => setFileName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') void createFile();
+                }}
+                placeholder={t('fileTree.fileNamePlaceholder')}
+                style={{
+                  width: '100%',
+                  height: 42,
+                  padding: '0 12px',
+                  boxSizing: 'border-box',
+                  border: '1px solid var(--c-border)',
+                  borderRadius: 9,
+                  background: 'var(--c-surface)',
+                  color: 'var(--c-fg)',
+                  fontSize: 13,
+                  outline: 'none',
+                }}
+              />
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                marginTop: 18,
+              }}>
+                <span style={{ fontSize: 11.5, color: 'var(--c-fg-subtle)' }}>
+                  {t('fileTree.createHint')}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    style={{
+                      height: 34,
+                      padding: '0 13px',
+                      borderRadius: 8,
+                      border: '1px solid var(--c-border)',
+                      background: 'transparent',
+                      color: 'var(--c-fg-muted)',
+                      cursor: 'pointer',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    {t('fileTree.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!fileName.trim() || isCreating}
+                    onClick={() => void createFile()}
+                    style={{
+                      height: 34,
+                      padding: '0 14px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: isCreating ? 'var(--c-fg-subtle)' : 'var(--c-fg)',
+                      color: 'var(--c-surface)',
+                      cursor: !fileName.trim() || isCreating ? 'default' : 'pointer',
+                      opacity: !fileName.trim() ? 0.6 : 1,
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {isCreating ? t('fileTree.creating') : t('fileTree.createFile')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            importer
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // ── App ───────────────────────────────────────────────────────────────────
 
 const APP_LOGO_URL = chrome.runtime.getURL('assets/icons/meloo-icon-48.png');
@@ -349,6 +588,7 @@ export const App: React.FC = () => {
   const [selectedTargets, setSelectedTargets] = useState<Record<string, PlatformTargetSelection>>({});
   const [autoPublish, setAutoPublish] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [createDialogParentPath, setCreateDialogParentPath] = useState<string | null>(null);
   const [stagedContentReview, setStagedContentReview] = useState<{
     approval: AgentApprovalRequest;
     resolve: (status: 'accepted' | 'rejected') => Promise<void> | void;
@@ -556,6 +796,49 @@ export const App: React.FC = () => {
 
   const handleOpenFile = (entry: FileEntry) => {
     void openFile(entry, { title, content });
+  };
+
+  const createDialogFolderLabel = createDialogParentPath
+    ? createDialogParentPath
+    : t('fileTree.root');
+
+  const handleCreateDialogFile = async (name: string) => {
+    const parentPath = createDialogParentPath ?? '';
+    const entry = await createFile(name, parentPath);
+    if (!entry) return false;
+    await openFile(entry, { title: '', content: '' });
+    return true;
+  };
+
+  const handleImportArticle = async (importedTitle: string, importedContent: string, parentPath: string) => {
+    const nextDocument = {
+      title: importedTitle,
+      content: importedContent,
+    };
+
+    if (dirHandle && permState === 'granted') {
+      const baseName = buildImportedDraftBaseName(importedTitle);
+      const fileName = buildUniqueImportedFileName(
+        baseName,
+        filesRef.current
+          .filter((file) => file.parentPath === parentPath)
+          .map((file) => file.baseName),
+      );
+      const entry = await createMarkdownDocument(
+        fileName,
+        nextDocument,
+        { title: titleRef.current, content: contentRef.current },
+        parentPath,
+      );
+
+      if (entry) {
+        return;
+      }
+    }
+
+    await startNewDraft({ title: titleRef.current, content: contentRef.current });
+    setTitle(importedTitle);
+    setContent(importedContent);
   };
 
   const handleSync = async () => {
@@ -954,12 +1237,7 @@ export const App: React.FC = () => {
               onBind={() => void bindDirectory()}
               onUnbind={() => void unbindDirectory()}
               onOpenFile={handleOpenFile}
-              onCreateFile={async (name, parentPath) => {
-                const entry = await createFile(name, parentPath);
-                if (!entry) return false;
-                await openFile(entry, { title: '', content: '' });
-                return true;
-              }}
+              onOpenCreateDialog={(parentPath) => setCreateDialogParentPath(parentPath)}
               onCreateFolder={(name, parentPath) => createFolder(name, parentPath)}
               onDeleteFile={(entry) => void deleteFile(entry)}
               onRenameFile={(entry, newName) => void renameFile(entry, newName)}
@@ -977,43 +1255,13 @@ export const App: React.FC = () => {
           paddingTop: 20, paddingBottom: 24,
           minHeight: 0,
         }}>
-          <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div style={{ flexShrink: 0 }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--c-fg)' }}>{t('section.content')}</h2>
               <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
                 {t('section.contentDesc')}
               </p>
             </div>
-
-            <ArticleImporter
-              onImport={async (importedTitle, importedContent) => {
-                const nextDocument = {
-                  title: importedTitle,
-                  content: importedContent,
-                };
-
-                if (dirHandle && permState === 'granted') {
-                  const baseName = buildImportedDraftBaseName(importedTitle);
-                  const fileName = buildUniqueImportedFileName(
-                    baseName,
-                    filesRef.current.map((file) => file.name),
-                  );
-                  const entry = await createMarkdownDocument(
-                    fileName,
-                    nextDocument,
-                    { title: titleRef.current, content: contentRef.current },
-                  );
-
-                  if (entry) {
-                    return;
-                  }
-                }
-
-                await startNewDraft({ title: titleRef.current, content: contentRef.current });
-                setTitle(importedTitle);
-                setContent(importedContent);
-              }}
-            />
           </div>
 
           <ContentEditor
@@ -1192,6 +1440,23 @@ export const App: React.FC = () => {
 
       </main>
       </div>
+
+      <CreateContentModal
+        open={createDialogParentPath !== null}
+        folderLabel={createDialogFolderLabel}
+        onClose={() => setCreateDialogParentPath(null)}
+        onCreateFile={handleCreateDialogFile}
+        importer={(
+          <ArticleImporter
+            variant="embedded"
+            onImport={async (importedTitle, importedContent) => {
+              const parentPath = createDialogParentPath ?? '';
+              await handleImportArticle(importedTitle, importedContent, parentPath);
+              setCreateDialogParentPath(null);
+            }}
+          />
+        )}
+      />
 
       <AIWorkspaceShell
         state={aiState}
