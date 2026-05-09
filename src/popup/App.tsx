@@ -1202,20 +1202,22 @@ export const App: React.FC = () => {
               overflow: 'hidden',
               fontSize: 12,
               fontWeight: 700,
-              color: 'rgba(255, 255, 255, 0.92)',
+              color: 'var(--tagline-badge-fg)',
               lineHeight: 1,
               padding: '7px 12px',
-              border: '2px solid rgba(60, 69, 91, 0.92)',
+              border: '2px solid var(--tagline-badge-border)',
               borderRadius: 999,
-              background: 'linear-gradient(180deg, #05070d 0%, #090b12 100%)',
-              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.03), 0 10px 22px rgba(8, 12, 22, 0.18)',
+              background: 'var(--tagline-badge-bg)',
+              boxShadow: 'var(--tagline-badge-shadow)',
               backdropFilter: 'blur(12px) saturate(135%)',
+              transition: 'background .25s ease, border-color .25s ease, color .25s ease, box-shadow .25s ease',
             }}>
               <span
                 aria-hidden="true"
                 style={{
                   fontSize: 14,
                   lineHeight: 1,
+                  textShadow: 'var(--tagline-sparkle-shadow)',
                 }}
               >✨</span>
               {t('app.tagline')}
@@ -1228,8 +1230,8 @@ export const App: React.FC = () => {
                   right: 26,
                   bottom: 0,
                   height: 1,
-                  background: 'linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.24), rgba(56, 189, 248, 0.96), rgba(34, 211, 238, 0.72), transparent)',
-                  boxShadow: '0 0 12px rgba(34, 211, 238, 0.82), 0 -2px 12px rgba(56, 189, 248, 0.22)',
+                  background: 'var(--tagline-badge-light)',
+                  boxShadow: 'var(--tagline-badge-light-shadow)',
                 }}
               />
             </span>
