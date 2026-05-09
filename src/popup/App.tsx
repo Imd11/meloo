@@ -351,15 +351,15 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
         onClick={() => setMode(tabMode)}
         style={{
           flex: 1,
-          height: 38,
-          border: selected ? '1px solid var(--c-fg)' : '1px solid transparent',
-          borderRadius: 8,
-          background: selected ? 'var(--c-fg)' : 'transparent',
-          color: selected ? 'var(--c-surface)' : 'var(--c-fg-muted)',
-          fontSize: 12.5,
-          fontWeight: 700,
+          height: 40,
+          border: selected ? '1px solid var(--c-border)' : '1px solid transparent',
+          borderRadius: 10,
+          background: selected ? 'var(--c-surface)' : 'transparent',
+          color: selected ? 'var(--c-fg)' : 'var(--c-fg-muted)',
+          fontSize: 13.5,
+          fontWeight: selected ? 700 : 600,
           cursor: 'pointer',
-          boxShadow: selected ? '0 3px 10px var(--c-shadow-sm)' : 'none',
+          boxShadow: selected ? '0 1px 6px var(--c-shadow-sm)' : 'none',
           transition: 'background .15s, color .15s, border-color .15s, box-shadow .15s',
         }}
       >
@@ -438,9 +438,9 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
             display: 'flex',
             gap: 4,
             padding: 4,
-            borderRadius: 12,
-            background: 'var(--c-elevated)',
-            border: '1px solid var(--c-border)',
+            borderRadius: 14,
+            background: 'color-mix(in srgb, var(--c-elevated) 82%, var(--c-surface) 18%)',
+            border: 'none',
             marginBottom: 18,
           }}>
             {tabButton('file', t('fileTree.newFile'))}

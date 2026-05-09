@@ -40,4 +40,19 @@ describe('App content column layout', () => {
     expect(taglineStyle).toContain("boxShadow: '0 1px 8px");
     expect(taglineStyle).toContain("color: 'var(--c-fg-muted)'");
   });
+
+  it('uses a light segmented tabs style in the create content modal', () => {
+    const tabButtonIndex = source.indexOf('const tabButton = (tabMode: CreateContentMode');
+    const tabButtonEnd = source.indexOf('};', tabButtonIndex);
+    const tabButtonSource = source.slice(tabButtonIndex, tabButtonEnd);
+    const tabListIndex = source.indexOf('{tabButton(', tabButtonEnd);
+    const tabListStart = source.lastIndexOf('<div style={{', tabListIndex);
+    const tabListSource = source.slice(tabListStart, tabListIndex);
+
+    expect(tabListSource).toContain("background: 'color-mix(in srgb, var(--c-elevated) 82%, var(--c-surface) 18%)'");
+    expect(tabButtonSource).toContain("background: selected ? 'var(--c-surface)' : 'transparent'");
+    expect(tabButtonSource).toContain("color: selected ? 'var(--c-fg)' : 'var(--c-fg-muted)'");
+    expect(tabButtonSource).toContain("boxShadow: selected ? '0 1px 6px var(--c-shadow-sm)' : 'none'");
+    expect(tabButtonSource).not.toContain("background: selected ? 'var(--c-fg)'");
+  });
 });
