@@ -1214,22 +1214,11 @@ export const App: React.FC = () => {
               <span
                 aria-hidden="true"
                 style={{
-                  color: '#ffd86b',
-                  fontSize: 13,
+                  fontSize: 14,
                   lineHeight: 1,
-                  textShadow: '0 0 10px rgba(255, 216, 107, 0.45)',
                 }}
-              >✦</span>
+              >✨</span>
               {t('app.tagline')}
-              <span
-                aria-hidden="true"
-                style={{
-                  color: 'rgba(255, 255, 255, 0.9)',
-                  fontSize: 12,
-                  lineHeight: 1,
-                  transform: 'translateY(-1px)',
-                }}
-              >↗</span>
               {/* Aceternity-style bottom light */}
               <span
                 aria-hidden="true"

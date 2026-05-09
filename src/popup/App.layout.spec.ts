@@ -44,8 +44,8 @@ describe('App content column layout', () => {
     expect(taglineStyle).toContain("border: '2px solid rgba(60, 69, 91, 0.92)'");
     expect(taglineStyle).toContain("background: 'linear-gradient(180deg, #05070d 0%, #090b12 100%)'");
     expect(taglineStyle).toContain("boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)");
-    expect(taglineMarkup).toContain('>✦</span>');
-    expect(taglineMarkup).toContain('>↗</span>');
+    expect(taglineMarkup).toContain('>✨</span>');
+    expect(taglineMarkup).not.toContain('>↗</span>');
     expect(taglineMarkup).toContain('aria-hidden="true"');
     expect(taglineMarkup).toContain("bottom: 0");
     expect(taglineMarkup).toContain("background: 'linear-gradient(90deg, transparent");
