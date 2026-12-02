@@ -14,6 +14,7 @@ export type PopupToBackgroundMessage =
         readonly method?: string;
         readonly headers?: Record<string, string>;
         readonly body?: string;
+        readonly timeoutMs?: number;
       };
     }
   /** Fetch an image URL via background to bypass CDN hotlink protection */

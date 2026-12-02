@@ -41,5 +41,5 @@ Used to detect whether the user is signed in to supported platforms and, on some
 ## Why Meloo Requests Host Permissions
 
 ```text
-Meloo is a cross-platform content distribution extension. It needs access to the publishing domains of multiple platforms in order to complete user-initiated distribution workflows. It also supports importing content from article links provided by the user, so broad host permissions are required to read those pages and open the corresponding publishing backends. These permissions are used only for content import and distribution workflows, not for general browsing surveillance.
+Meloo accesses publishing domains to complete user-initiated distribution and reads article links that users choose to import. When a user requests AI generation or sends an AI chat message, the extension uses the user's own API key to send the required text and context to DeepSeek.
 ```

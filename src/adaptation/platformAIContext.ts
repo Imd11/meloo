@@ -84,7 +84,7 @@ type ContextOverride = {
   readonly archetype: PlatformAIArchetype;
   readonly audienceExpectation: string;
   readonly capability: PlatformAIContext['capability'];
-  readonly adaptation: Partial<PlatformAIContext['adaptation']> & {
+  readonly adaptation: Partial<Omit<PlatformAIContext['adaptation'], 'tone' | 'tags' | 'cta'>> & {
     readonly tone?: Partial<PlatformAIContext['adaptation']['tone']>;
     readonly tags?: Partial<PlatformAIContext['adaptation']['tags']>;
     readonly cta?: Partial<PlatformAIContext['adaptation']['cta']>;

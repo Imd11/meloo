@@ -839,6 +839,11 @@ export const FileTree: React.FC<FileTreeProps> = ({
             {isBound ? folderName : t('fileTree.unbound')}
           </span>
 
+          {!dirHandle && (
+            <button type="button" onClick={() => onOpenCreateDialog('')}>
+              {t('import.link')}
+            </button>
+          )}
           {isBound && (
             <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
               <button

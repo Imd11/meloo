@@ -1,13 +1,16 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import type { CanonicalDraft, PlatformVariant, PlatformVariantStatus } from '@/shared/adaptationTypes';
+import { useEffect, useMemo, useState } from 'react';
+import type { CanonicalDraft, PlatformVariant } from '@/shared/adaptationTypes';
 import type { ContentType, PlatformTargetSelection } from '@/shared/types';
+import { generateAllVariants } from '@/adaptation/adaptationEngine';
 import { generatePlatformVariantWithAI } from '@/adaptation/aiVariantGenerator';
 import { getPlatformAIContext } from '@/adaptation/platformAIContext';
-import { saveVariantCache, loadVariantCache, clearVariantCache } from '@/shared/storage';
 import { validateVariant } from '@/adaptation/validateVariant';
 import { allPlatformConfigs } from '@/platforms/configs';
+import { getDeepSeekHeaders } from '@/shared/deepseekAuth';
+import { loadVariantCache, saveVariantCache, type VariantCacheData } from '@/shared/storage';
 
 interface UsePlatformVariantsOptions {
+  draftId: string;
   contentType: ContentType;
   title: string;
   content: string;
@@ -18,290 +21,197 @@ interface UsePlatformVariantsOptions {
   selectedTargets?: Readonly<Record<string, PlatformTargetSelection>>;
 }
 
-const MODEL_API_HEADERS = {
-  'Content-Type': 'application/json',
-  Authorization: 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012',
-};
+type Source = Omit<CanonicalDraft, 'selectedPlatformIds' | 'sourceVersion' | 'updatedAt'>;
+interface VariantState {
+  source: Source;
+  draft: CanonicalDraft;
+  variants: Map<string, PlatformVariant>;
+  modified: boolean;
+}
 
-const fetchExternalResponse = async (url: string, init?: RequestInit): Promise<Response> => {
-  const method = init?.method ?? 'GET';
-  const headers = new Headers(init?.headers);
-  const body =
-    typeof init?.body === 'string'
-      ? init.body
-      : init?.body == null
-        ? undefined
-        : (() => {
-            throw new Error('Only string request bodies are supported for external fetches.');
-          })();
+function prepareVariants(source: Source, ids: readonly string[], previous?: VariantState): VariantState {
+  const draft = {
+    ...source,
+    selectedPlatformIds: ids,
+    updatedAt: Date.now(),
+    sourceVersion: (previous?.draft.sourceVersion ?? 0) + 1,
+  };
+  const variants = generateAllVariants({ draft, targetPlatformIds: ids });
+  let modified = false;
+  if (previous?.draft.id === draft.id) {
+    for (const [id, local] of variants) {
+      const old = previous.variants.get(id);
+      if (!old) continue;
+      if (previous.source === source) {
+        variants.set(id, old);
+        modified ||= previous.modified;
+      } else if (old.status === 'skipped') {
+        variants.set(id, { ...local, status: 'skipped' });
+        modified = true;
+      } else if (old.lockedAt) {
+        variants.set(id, {
+          ...old,
+          target: local.target,
+          status: 'stale',
+          issues: [
+            ...old.issues.filter(issue => issue.code !== 'stale_locked_variant'),
+            { level: 'warning', code: 'stale_locked_variant', message: '母稿已更新，解锁后将使用当前母稿。' },
+          ],
+        });
+        modified = true;
+      }
+    }
+  }
+  return { source, draft, variants, modified };
+}
 
-  const response = await chrome.runtime.sendMessage({
+async function cacheIdentity(draft: CanonicalDraft): Promise<string> {
+  const { sourceVersion, updatedAt, ...inputs } = draft;
+  const bytes = new TextEncoder().encode(JSON.stringify(inputs));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function fetchDeepSeek(url: string, init: RequestInit): Promise<Response> {
+  const result = await chrome.runtime.sendMessage({
     type: 'external:fetch',
     url,
     init: {
-      method,
-      headers: Object.fromEntries(headers.entries()),
-      body,
+      method: 'POST',
+      headers: Object.fromEntries(new Headers(init.headers).entries()),
+      body: init.body,
+      timeoutMs: 45_000,
     },
   });
+  if (!result?.status) throw new Error('DeepSeek did not respond');
+  return new Response(result.body, { status: result.status });
+}
 
-  if (!response) {
-    throw new Error('Background fetch returned no response.');
-  }
-
-  if (response.status === 0) {
-    throw new TypeError(response.error || 'Failed to fetch');
-  }
-
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  });
-};
-
-export const usePlatformVariants = (
-  options: UsePlatformVariantsOptions,
-): {
-  variants: Map<string, PlatformVariant>;
-  sourceVersion: number;
-  isGenerating: boolean;
-  triggerRegenerate: (platformIds?: string[]) => void;
-  lockVariant: (platformId: string) => void;
-  unlockVariant: (platformId: string) => void;
-  skipVariant: (platformId: string) => void;
-  unskipVariant: (platformId: string) => void;
-  updateVariant: (platformId: string, updates: Partial<PlatformVariant>) => void;
-} => {
-  const [variants, setVariants] = useState<Map<string, PlatformVariant>>(new Map());
-  const [sourceVersion, setSourceVersion] = useState(0);
-  const [isGenerating, setIsGenerating] = useState(false);
-
-  const generationTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
-  const draftRef = useRef<CanonicalDraft | null>(null);
+export function usePlatformVariants(options: UsePlatformVariantsOptions) {
   const selectedPlatformKey = JSON.stringify(options.selectedPlatformIds);
-  const imageDataKey = JSON.stringify(options.imageDataUrls);
-  const selectedTargetsKey = JSON.stringify(options.selectedTargets ?? {});
+  const selectedPlatformIds: string[] = useMemo(() => JSON.parse(selectedPlatformKey), [selectedPlatformKey]);
+  const source = useMemo<Source>(() => ({
+    id: options.draftId,
+    contentType: options.contentType,
+    title: options.title,
+    content: options.content,
+    coverImageDataUrl: options.coverImageDataUrl,
+    imageDataUrls: options.imageDataUrls,
+    audioDataUrl: options.audioDataUrl,
+    selectedTargets: options.selectedTargets,
+  }), [options.draftId, options.contentType, options.title, options.content, options.coverImageDataUrl,
+    options.imageDataUrls, options.audioDataUrl, options.selectedTargets]);
 
-  // 构建 CanonicalDraft
-  const buildDraft = useCallback((): CanonicalDraft => {
-    return {
-      id: 'current-draft',
-      sourceVersion: sourceVersion + 1,
-      contentType: options.contentType,
-      title: options.title || undefined,
-      content: options.content,
-      coverImageDataUrl: options.coverImageDataUrl,
-      imageDataUrls: options.imageDataUrls,
-      audioDataUrl: options.audioDataUrl,
-      selectedPlatformIds: options.selectedPlatformIds,
-      selectedTargets: options.selectedTargets,
-      updatedAt: Date.now(),
-    };
-  }, [options, sourceVersion]);
+  const [state, setState] = useState(() => prepareVariants(source, selectedPlatformIds));
+  if (state.source !== source || state.draft.selectedPlatformIds !== selectedPlatformIds) {
+    // Reconcile before rendering the gallery so a previous draft can never be confirmed.
+    setState(prepareVariants(source, selectedPlatformIds, state));
+  }
 
-  // 防抖触发生成
-  const triggerRegenerate = useCallback((platformIds?: string[]) => {
-    if (generationTimeoutRef.current) {
-      clearTimeout(generationTimeoutRef.current);
-    }
+  const [cached, setCached] = useState<VariantCacheData | null>(null);
+  useEffect(() => {
+    let active = true;
+    void loadVariantCache().then(value => { if (active) setCached(value); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
-    generationTimeoutRef.current = setTimeout(() => {
-      const draft = buildDraft();
-      draftRef.current = draft;
-
-      setIsGenerating(true);
-
-      // 异步生成，不阻塞 UI
-      void (async () => {
-        try {
-          const targetIds = platformIds ?? [...draft.selectedPlatformIds];
-          const generatedEntries = await Promise.all(targetIds.map(async (platformId) => {
-            const platformConfig = allPlatformConfigs.find((config) => config.id === platformId);
-            const platformContext = getPlatformAIContext(platformId);
-            if (!platformConfig || !platformContext) return null;
-
-            const variant = await generatePlatformVariantWithAI({
-              draft,
-              platformConfig,
-              platformContext,
-              fetcher: fetchExternalResponse,
-              headers: MODEL_API_HEADERS,
-            });
-            return [platformId, variant] as const;
-          }));
-          const newVariants = new Map<string, PlatformVariant>(
-            generatedEntries.filter((entry): entry is readonly [string, PlatformVariant] => Boolean(entry)),
-          );
-          let mergedVariantsForCache = new Map<string, PlatformVariant>();
-
-          // 合并到现有 variants
-          setVariants((prev) => {
-            const selectedSet = new Set(draft.selectedPlatformIds);
-            const next = new Map(
-              Array.from(prev.entries()).filter(([pid]) => selectedSet.has(pid)),
-            );
-            for (const [pid, variant] of newVariants) {
-              const existing = prev.get(pid);
-              // 不覆盖用户锁定的版本
-              if (existing?.status === 'locked' && existing.body) {
-                const existingIssues = existing.issues.filter((issue) => issue.code !== 'stale_locked_variant');
-                next.set(pid, {
-                  ...existing,
-                  status: 'stale',
-                  issues: [
-                    ...existingIssues,
-                    {
-                      level: 'warning',
-                      code: 'stale_locked_variant',
-                      message: '母稿已更新，此版本基于旧母稿',
-                    },
-                  ],
-                });
-              } else {
-                next.set(pid, variant);
-              }
-            }
-            mergedVariantsForCache = next;
-            return next;
-          });
-
-          setSourceVersion(draft.sourceVersion);
-
-          // 保存到缓存
-          await saveVariantCache(draft.id, draft.sourceVersion, Object.fromEntries(mergedVariantsForCache));
-        } finally {
-          setIsGenerating(false);
+  const { draft, variants, modified } = state;
+  useEffect(() => {
+    if (!cached || modified || selectedPlatformIds.length === 0) return;
+    let active = true;
+    void cacheIdentity(draft).then(identity => {
+      if (!active || identity !== cached.draftId) return;
+      setState(current => {
+        if (current.draft !== draft || current.modified) return current;
+        const restored = new Map(current.variants);
+        for (const [id, variant] of Object.entries(cached.variants)) {
+          if (restored.has(id) && variant.status !== 'generating') {
+            restored.set(id, { ...variant, sourceVersion: draft.sourceVersion });
+          }
         }
-      })();
-    }, 1000); // 1 秒防抖
-  }, [buildDraft]);
+        return { ...current, variants: restored };
+      });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [cached, draft, modified, selectedPlatformIds]);
 
-  // 监听变化自动触发
   useEffect(() => {
-    if (options.selectedPlatformIds.length === 0) {
-      setVariants(new Map());
-      setSourceVersion(0);
-      void clearVariantCache();
-      return;
+    if (!modified) return;
+    let active = true;
+    void cacheIdentity(draft).then(async identity => {
+      if (!active) return;
+      const settled = Array.from(variants).filter(([, variant]) => variant.status !== 'generating');
+      await saveVariantCache(identity, draft.sourceVersion, Object.fromEntries(settled));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [draft, variants, modified]);
+
+  function triggerRegenerate(platformIds: readonly string[] = selectedPlatformIds) {
+    const headers = getDeepSeekHeaders();
+    if (!headers) return;
+    for (const id of platformIds) {
+      const existing = variants.get(id);
+      const config = allPlatformConfigs.find(platform => platform.id === id);
+      const context = getPlatformAIContext(id);
+      if (!existing || !config || !context || existing.lockedAt ||
+          existing.status === 'skipped' || existing.status === 'generating') continue;
+      const pending: PlatformVariant = { ...existing, status: 'generating' };
+      setState(current => {
+        if (current.variants.get(id) !== existing) return current;
+        return { ...current, modified: true, variants: new Map(current.variants).set(id, pending) };
+      });
+      void generatePlatformVariantWithAI({
+        draft, platformConfig: config, platformContext: context, fetcher: fetchDeepSeek, headers,
+      }).then(result => {
+        setState(current => {
+          if (current.variants.get(id) !== pending) return current;
+          return { ...current, variants: new Map(current.variants).set(id, result) };
+        });
+      });
     }
-    triggerRegenerate();
-  }, [
-    options.title,
-    options.content,
-    options.coverImageDataUrl,
-    options.audioDataUrl,
-    options.contentType,
-    imageDataKey,
-    selectedTargetsKey,
-    selectedPlatformKey,
-  ]);
+  }
 
-  // 恢复缓存的 variants（页面刷新后）
-  useEffect(() => {
-    void (async () => {
-      const cached = await loadVariantCache();
-      if (cached && cached.draftId === 'current-draft') {
-        const selectedSet = new Set(options.selectedPlatformIds);
-        const filteredEntries = Object.entries(cached.variants).filter(([platformId]) => selectedSet.has(platformId));
-        setVariants(new Map(filteredEntries));
-        setSourceVersion(cached.sourceVersion);
-      }
-    })();
-  }, [selectedPlatformKey]);
-
-  // 清理 timeout
-  useEffect(() => {
-    return () => {
-      if (generationTimeoutRef.current) {
-        clearTimeout(generationTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const lockVariant = useCallback((platformId: string) => {
-    setVariants((prev) => {
-      const variant = prev.get(platformId);
-      if (!variant) return prev;
-      const next = new Map(prev);
-      next.set(platformId, {
-        ...variant,
-        status: 'locked',
-        lockedAt: Date.now(),
-      });
-      return next;
+  function changeVariant(id: string, change: (current: PlatformVariant) => PlatformVariant) {
+    setState(current => {
+      const item = current.variants.get(id);
+      if (!item) return current;
+      return { ...current, modified: true, variants: new Map(current.variants).set(id, change(item)) };
     });
-  }, []);
+  }
 
-  const unlockVariant = useCallback((platformId: string) => {
-    setVariants((prev) => {
-      const variant = prev.get(platformId);
-      if (!variant) return prev;
-      const next = new Map(prev);
-      next.set(platformId, {
-        ...variant,
-        status: variant.issues.length > 0 ? 'warning' : 'ready',
-        lockedAt: undefined,
-      });
-      return next;
+  function unlockVariant(id: string) {
+    changeVariant(id, item => {
+      if (item.status === 'stale') return generateAllVariants({ draft, targetPlatformIds: [id] }).get(id)!;
+      return { ...item, lockedAt: undefined, status: item.issues.length ? 'warning' : 'ready' };
     });
-  }, []);
+  }
 
-  const skipVariant = useCallback((platformId: string) => {
-    setVariants((prev) => {
-      const variant = prev.get(platformId);
-      if (!variant) return prev;
-      const next = new Map(prev);
-      next.set(platformId, { ...variant, status: 'skipped' });
-      return next;
+  function updateVariant(id: string, updates: Partial<PlatformVariant>) {
+    changeVariant(id, item => {
+      if (item.lockedAt || item.status === 'skipped') return item;
+      const config = allPlatformConfigs.find(platform => platform.id === id)!;
+      const issues = item.issues.filter(issue => !['title_missing', 'content_too_long', 'cover_missing'].includes(issue.code));
+      const result = validateVariant({ ...item, ...updates, issues, status: 'ready' }, config);
+      return { ...result, status: result.status === 'blocked' ? 'blocked' : 'edited', editedAt: Date.now() };
     });
-  }, []);
-
-  const unskipVariant = useCallback((platformId: string) => {
-    setVariants((prev) => {
-      const variant = prev.get(platformId);
-      if (!variant) return prev;
-      const next = new Map(prev);
-      next.set(platformId, {
-        ...variant,
-        status: variant.issues.length > 0 ? 'warning' : 'ready',
-      });
-      return next;
-    });
-  }, []);
-
-  const updateVariant = useCallback((platformId: string, updates: Partial<PlatformVariant>) => {
-    setVariants((prev) => {
-      const variant = prev.get(platformId);
-      if (!variant) return prev;
-      const mergedVariant: PlatformVariant = {
-        ...variant,
-        ...updates,
-        imageDataUrls: updates.imageDataUrls ?? variant.imageDataUrls,
-      };
-      const platformConfig = allPlatformConfigs.find((config) => config.id === platformId);
-      const validatedVariant = platformConfig ? validateVariant(mergedVariant, platformConfig) : mergedVariant;
-      const next = new Map(prev);
-      next.set(platformId, {
-        ...validatedVariant,
-        status: validatedVariant.issues.some((issue) => issue.level === 'blocked')
-          ? 'blocked'
-          : 'edited' as PlatformVariantStatus,
-        editedAt: Date.now(),
-      });
-      return next;
-    });
-  }, []);
+  }
 
   return {
     variants,
-    sourceVersion,
-    isGenerating,
+    sourceVersion: draft.sourceVersion,
+    isGenerating: Array.from(variants.values()).some(item => item.status === 'generating'),
     triggerRegenerate,
-    lockVariant,
+    lockVariant: (id: string) => changeVariant(id, item =>
+      item.status === 'generating' || item.status === 'blocked' || item.status === 'skipped'
+        ? item : { ...item, status: 'locked', lockedAt: Date.now() }),
     unlockVariant,
-    skipVariant,
-    unskipVariant,
+    skipVariant: (id: string) => changeVariant(id, item => ({ ...item, status: 'skipped' })),
+    unskipVariant: (id: string) => changeVariant(id, item => ({
+      ...item,
+      status: item.issues.some(issue => issue.code === 'stale_locked_variant') ? 'stale'
+        : item.lockedAt ? 'locked' : item.issues.some(issue => issue.level === 'blocked') ? 'blocked'
+        : item.issues.length ? 'warning' : 'ready',
+    })),
     updateVariant,
   };
-};
+}

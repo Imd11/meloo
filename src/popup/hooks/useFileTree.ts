@@ -234,12 +234,15 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   const [activeFile, setActiveFile] = useState<FileEntry | null>(null);
   const [currentFile, setCurrentFile] = useState<FileEntry | null>(null);
   const [permState, setPermState] = useState<PermissionState>('unknown');
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const workspaceGeneration = useRef(0);
+  const openGeneration = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [fileSyncState, setFileSyncState] = useState<FileSyncState>('idle');
 
   const pendingDocument = useRef<{ title: string; content: string } | null>(null);
   const writeTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const inFlightWrite = useRef<Promise<boolean> | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval>>();
   const activeFileRef = useRef<FileEntry | null>(null);
   const currentFileRef = useRef<FileEntry | null>(null);
@@ -255,39 +258,39 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   // Flush pending write to disk immediately
   const flushPendingWrite = useCallback(async () => {
     if (writeTimerRef.current) clearTimeout(writeTimerRef.current);
+    while (inFlightWrite.current) {
+      if (!await inFlightWrite.current) return false;
+    }
     const document = pendingDocument.current;
     const file = activeFileRef.current;
-    if (document === null || !file) return;
+    if (document === null || !file) return true;
 
     pendingDocument.current = null;
-    try {
-      setFileSyncState('saving');
-      const nextRaw = serializeDocument(
-        document.title,
-        document.content,
-        file.name,
-        file.frontmatter
-      );
-      const writable = await file.handle.createWritable();
-      await writable.write(nextRaw);
-      await writable.close();
-      const updated = await file.handle.getFile();
-      const parsed = parseDocument(nextRaw, file.name);
-      setActiveFile({
-        ...file,
-        lastModified: updated.lastModified,
-        parsedTitle: parsed.title,
-        frontmatter: parsed.frontmatter,
-      });
-      setFiles((prev) =>
-        prev.map((f) =>
-          f.name === file.name ? { ...f, lastModified: updated.lastModified } : f
-        )
-      );
-      setFileSyncState('saved');
-    } catch {
-      setFileSyncState('error');
-    }
+    const write = async () => {
+      try {
+        setFileSyncState('saving');
+        const nextRaw = serializeDocument(document.title, document.content, file.name, file.frontmatter);
+        const writable = await file.handle.createWritable();
+        await writable.write(nextRaw);
+        await writable.close();
+        const updated = await file.handle.getFile();
+        const parsed = parseDocument(nextRaw, file.name);
+        const nextEntry = {
+          ...file, lastModified: updated.lastModified, parsedTitle: parsed.title, frontmatter: parsed.frontmatter,
+        };
+        setActiveFile(nextEntry);
+        setFiles((prev) => prev.map((entry) => entry.name === file.name ? nextEntry : entry));
+        setFileSyncState('saved');
+        return true;
+      } catch (error) {
+        pendingDocument.current ??= document;
+        setFileSyncState('error');
+        setError(error instanceof Error ? error.message : '保存文件失败');
+        return false;
+      }
+    };
+    inFlightWrite.current = write().finally(() => { inFlightWrite.current = null; });
+    return inFlightWrite.current;
   }, []);
 
   // Start polling when we have a granted handle
@@ -299,12 +302,13 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         const updated = await readDirectorySnapshot(dir);
         const active = activeFileRef.current;
 
-        if (active) {
+        if (active && !pendingDocument.current && !inFlightWrite.current) {
           const updatedActive = updated.files.find((f) => f.name === active.name);
           if (updatedActive && updatedActive.lastModified !== active.lastModified) {
             // External change detected
             const file = await updatedActive.handle.getFile();
             const rawContent = await file.text();
+            if (activeFileRef.current?.name !== active.name || pendingDocument.current || inFlightWrite.current) return;
             const parsed = parseDocument(rawContent, active.name);
             setActiveFile({
               ...updatedActive,
@@ -334,11 +338,12 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   }, []);
 
   const restoreFileEntry = useCallback(
-    async (entry: FileEntry, options: { remember?: boolean } = {}) => {
+    async (entry: FileEntry, isCurrent: () => boolean = () => true) => {
       try {
         const file = await entry.handle.getFile();
         if (entry.fileType === 'md') {
           const rawContent = await file.text();
+          if (!isCurrent()) return false;
           const parsed = parseDocument(rawContent, entry.name);
           const nextEntry = {
             ...entry,
@@ -352,14 +357,13 @@ export function useFileTree(opts?: UseFileTreeOptions) {
             prev.map((fileEntry) => (fileEntry.name === entry.name ? nextEntry : fileEntry))
           );
           setFileSyncState('saved');
-          if (options.remember !== false) {
-            void saveLastActiveFilePath(entry.name);
-          }
+          void saveLastActiveFilePath(entry.name);
           onExternalChangeRef.current?.(parsed.body, parsed.title);
           return true;
         }
 
         const imported = await importDocumentFile(file);
+        if (!isCurrent()) return false;
         const nextEntry = {
           ...entry,
           lastModified: file.lastModified,
@@ -367,12 +371,11 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         setActiveFile(null);
         setCurrentFile(nextEntry);
         setFileSyncState('idle');
-        if (options.remember !== false) {
-          void saveLastActiveFilePath(entry.name);
-        }
+        void saveLastActiveFilePath(entry.name);
         onExternalChangeRef.current?.(imported.content, imported.title);
         return true;
       } catch (e) {
+        if (!isCurrent()) return false;
         setFileSyncState('error');
         setError(e instanceof Error ? e.message : '打开文件失败');
         return false;
@@ -381,35 +384,42 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     []
   );
 
+  const restoreWorkspace = useCallback(async (handle: FileSystemDirectoryHandle, isCurrent: () => boolean) => {
+    const snapshot = await readDirectorySnapshot(handle);
+    if (!isCurrent()) return;
+    setFiles(snapshot.files);
+    setFolders(snapshot.folders);
+    const lastActiveFilePath = await loadLastActiveFilePath();
+    if (!isCurrent()) return;
+    if (lastActiveFilePath) {
+      const lastActiveEntry = snapshot.files.find((entry) => entry.name === lastActiveFilePath);
+      if (lastActiveEntry) await restoreFileEntry(lastActiveEntry, isCurrent);
+      else await clearLastActiveFilePath();
+    }
+    if (isCurrent()) startPolling(handle);
+  }, [restoreFileEntry, startPolling]);
+
   // Initialize from IndexedDB on mount
   useEffect(() => {
+    const generation = ++workspaceGeneration.current;
+    const isCurrent = () => generation === workspaceGeneration.current;
     void (async () => {
       setIsLoading(true);
       try {
         const handle = await loadDirectoryHandle();
+        if (!isCurrent()) return;
         if (!handle) {
           setPermState('unknown');
           return;
         }
 
         const perm = await handle.queryPermission({ mode: 'readwrite' });
+        if (!isCurrent()) return;
 
         if (perm === 'granted') {
           setDirHandle(handle);
           setPermState('granted');
-          const snapshot = await readDirectorySnapshot(handle);
-          setFiles(snapshot.files);
-          setFolders(snapshot.folders);
-          const lastActiveFilePath = await loadLastActiveFilePath();
-          if (lastActiveFilePath) {
-            const lastActiveEntry = snapshot.files.find((entry) => entry.name === lastActiveFilePath);
-            if (lastActiveEntry) {
-              await restoreFileEntry(lastActiveEntry);
-            } else {
-              await clearLastActiveFilePath();
-            }
-          }
-          startPolling(handle);
+          await restoreWorkspace(handle, isCurrent);
         } else if (perm === 'prompt') {
           setDirHandle(handle);
           setPermState('prompt');
@@ -418,18 +428,19 @@ export function useFileTree(opts?: UseFileTreeOptions) {
           setPermState('denied');
         }
       } catch (e) {
-        setError(e instanceof Error ? e.message : '初始化失败');
+        if (isCurrent()) setError(e instanceof Error ? e.message : '初始化失败');
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) setIsLoading(false);
       }
     })();
 
     return () => {
+      workspaceGeneration.current++;
+      openGeneration.current++;
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       if (writeTimerRef.current) clearTimeout(writeTimerRef.current);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restoreFileEntry]);
+  }, [restoreWorkspace]);
 
   const bindDirectory = useCallback(async () => {
     try {
@@ -450,6 +461,9 @@ export function useFileTree(opts?: UseFileTreeOptions) {
   }, [startPolling]);
 
   const unbindDirectory = useCallback(async () => {
+    workspaceGeneration.current++;
+    openGeneration.current++;
+    if (!await flushPendingWrite()) return;
     if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     await clearDirectoryHandle();
     setDirHandle(null);
@@ -460,33 +474,32 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     setPermState('unknown');
     setFileSyncState('idle');
     pendingDocument.current = null;
-  }, []);
+  }, [flushPendingWrite]);
 
   const requestPermission = useCallback(async () => {
     const handle = dirHandleRef.current;
     if (!handle) return;
+    const generation = ++workspaceGeneration.current;
+    const isCurrent = () => generation === workspaceGeneration.current;
+    setIsLoading(true);
     try {
       const perm = await handle.requestPermission({ mode: 'readwrite' });
-      if (perm === 'granted') {
-        setPermState('granted');
-        const snapshot = await readDirectorySnapshot(handle);
-        setFiles(snapshot.files);
-        setFolders(snapshot.folders);
-        startPolling(handle);
-      } else {
-        setPermState(perm as PermissionState);
-      }
+      if (!isCurrent()) return;
+      setPermState(perm as PermissionState);
+      if (perm === 'granted') await restoreWorkspace(handle, isCurrent);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '授权失败');
+      if (isCurrent()) setError(e instanceof Error ? e.message : '授权失败');
+    } finally {
+      if (isCurrent()) setIsLoading(false);
     }
-  }, [startPolling]);
+  }, [restoreWorkspace]);
 
   const openFile = useCallback(
-    async (entry: FileEntry, currentDocument: { title: string; content: string }) => {
-      // Flush pending write to current active file first
-      pendingDocument.current = currentDocument;
-      await flushPendingWrite();
-      await restoreFileEntry(entry);
+    async (entry: FileEntry) => {
+      const generation = ++openGeneration.current;
+      if (!await flushPendingWrite()) return false;
+      const isCurrent = () => generation === openGeneration.current;
+      return isCurrent() && restoreFileEntry(entry, isCurrent);
     },
     [flushPendingWrite, restoreFileEntry]
   );
@@ -500,6 +513,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
     setActiveFile(null);
     setCurrentFile(null);
     setFileSyncState('idle');
+    if (dirHandleRef.current) await clearLastActiveFilePath();
   }, [flushPendingWrite]);
 
   const notifyDocumentChange = useCallback((document: { title: string; content: string }) => {
@@ -509,40 +523,8 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       setFileSyncState('saving');
     }
 
-    writeTimerRef.current = setTimeout(async () => {
-      const file = activeFileRef.current;
-      if (!file || pendingDocument.current === null) return;
-
-      const nextDocument = pendingDocument.current;
-      pendingDocument.current = null;
-      try {
-        const nextRaw = serializeDocument(
-          nextDocument.title,
-          nextDocument.content,
-          file.name,
-          file.frontmatter
-        );
-        const writable = await file.handle.createWritable();
-        await writable.write(nextRaw);
-        await writable.close();
-        const updated = await file.handle.getFile();
-        const parsed = parseDocument(nextRaw, file.name);
-        const newEntry = {
-          ...file,
-          lastModified: updated.lastModified,
-          parsedTitle: parsed.title,
-          frontmatter: parsed.frontmatter,
-        };
-        setActiveFile(newEntry);
-        setFiles((prev) =>
-          prev.map((f) => (f.name === file.name ? newEntry : f))
-        );
-        setFileSyncState('saved');
-      } catch {
-        setFileSyncState('error');
-      }
-    }, DEBOUNCE_WRITE_MS);
-  }, []);
+    writeTimerRef.current = setTimeout(() => { void flushPendingWrite(); }, DEBOUNCE_WRITE_MS);
+  }, [flushPendingWrite]);
 
   const createFile = useCallback(
     async (name: string, parentPath = '') => {
@@ -554,6 +536,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         const parentDir = parentPath
           ? await getDirectoryHandleByPath(dir, parentPath, { create: true })
           : dir;
+        await assertNameAvailable(parentDir, safeName);
         const fileHandle = await parentDir.getFileHandle(safeName, { create: true });
         const file = await fileHandle.getFile();
         const entry: FileEntry = {
@@ -586,7 +569,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
       if (currentDocument && activeFileRef.current) {
         pendingDocument.current = currentDocument;
-        await flushPendingWrite();
+        if (!await flushPendingWrite()) return null;
       }
 
       const safeName = ensureFileExtension(name, 'md');
@@ -594,6 +577,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         const parentDir = parentPath
           ? await getDirectoryHandleByPath(dir, parentPath, { create: true })
           : dir;
+        await assertNameAvailable(parentDir, safeName);
         const fileHandle = await parentDir.getFileHandle(safeName, { create: true });
         const rawContent = serializeDocument(document.title, document.content, safeName);
         const writable = await fileHandle.createWritable();
@@ -675,6 +659,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         }
         if (currentFileRef.current?.name === entry.name) {
           setCurrentFile(null);
+          void clearLastActiveFilePath();
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : '删除文件失败');
@@ -691,7 +676,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
       const safeName = ensureFileExtension(newName, entry.fileType);
       try {
         if (activeFileRef.current?.name === entry.name) {
-          await flushPendingWrite();
+          if (!await flushPendingWrite()) return;
         }
         const parentDir = entry.parentPath
           ? await getDirectoryHandleByPath(dir, entry.parentPath)
@@ -731,6 +716,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         if (currentFileRef.current?.name === entry.name) {
           const parsedTitle = entry.fileType === 'md' ? parseFrontmatterTitle(content) ?? undefined : undefined;
           setCurrentFile({ ...newEntry, parsedTitle });
+          void saveLastActiveFilePath(nextPath);
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : '重命名失败');
@@ -762,6 +748,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         }
         if (currentFileRef.current && isPathWithin(currentFileRef.current.name, path)) {
           setCurrentFile(null);
+          void clearLastActiveFilePath();
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : '删除文件夹失败');
@@ -783,7 +770,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
 
       const activePath = activeFileRef.current?.name;
       if (activePath && isPathWithin(activePath, path)) {
-        await flushPendingWrite();
+        if (!await flushPendingWrite()) return;
       }
 
       const parentPath = getParentPath(path);
@@ -814,6 +801,7 @@ export function useFileTree(opts?: UseFileTreeOptions) {
         if (currentFileRef.current && isPathWithin(currentFileRef.current.name, path)) {
           const nextCurrentPath = replacePathPrefix(currentFileRef.current.name, path, nextPath);
           setCurrentFile(snapshot.files.find((entry) => entry.name === nextCurrentPath) ?? null);
+          void saveLastActiveFilePath(nextCurrentPath);
         }
       } catch (e) {
         if (createdTarget) {

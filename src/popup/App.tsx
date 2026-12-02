@@ -4,12 +4,14 @@ import { allPlatformConfigs } from '@/platforms/configs';
 import { AIWorkspaceShell, useAIWorkspaceController } from './components/ai';
 import { ContentEditor } from './components/ContentEditor';
 import { ArticleImporter } from './components/ArticleImporter';
+import { DeepSeekKeySettings } from './components/DeepSeekKeySettings';
+import { DEEPSEEK_KEY_SETTING, getDeepSeekHeaders } from '@/shared/deepseekAuth';
 import { PlatformGrid } from './components/PlatformGrid';
 import { SyncStatus } from './components/SyncStatus';
 import { FileTree } from './components/FileTree';
 import { ThemeAmbience } from './components/ThemeAmbience';
 import { useSyncState } from './hooks/useSyncState';
-import { useDraftAutoSave, clearDraft } from './hooks/useDraft';
+import { useDraftAutoSave, useDraftRestore, clearDraft } from './hooks/useDraft';
 import { usePlatformLoginStatus } from './hooks/usePlatformLoginStatus';
 import { useUserProfiles } from './hooks/useUserProfiles';
 import { usePlatformTargets } from './hooks/usePlatformTargets';
@@ -293,7 +295,7 @@ type CreateContentMode = 'file' | 'import';
 
 interface CreateContentModalProps {
   open: boolean;
-  folderLabel: string;
+  folderLabel: string | null;
   importer: React.ReactNode;
   onClose: () => void;
   onCreateFile: (name: string) => Promise<boolean> | boolean;
@@ -314,9 +316,9 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setMode('file');
+    setMode(folderLabel === null ? 'import' : 'file');
     setFileName('');
-  }, [open]);
+  }, [open, folderLabel]);
 
   useEffect(() => {
     if (open && mode === 'file') inputRef.current?.focus();
@@ -407,11 +409,11 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
         }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h3 style={{ margin: 0, fontSize: 17, lineHeight: 1.25, color: 'var(--c-fg)' }}>
-              {t('createContent.title')}
+              {t(folderLabel === null ? 'import.link' : 'createContent.title')}
             </h3>
-            <p style={{ margin: '6px 0 0', fontSize: 12.5, color: 'var(--c-fg-muted)' }}>
+            {folderLabel !== null && <p style={{ margin: '6px 0 0', fontSize: 12.5, color: 'var(--c-fg-muted)' }}>
               {t('fileTree.currentDir', { name: folderLabel })}
-            </p>
+            </p>}
           </div>
           <button
             type="button"
@@ -434,7 +436,7 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
         </div>
 
         <div style={{ padding: 20 }}>
-          <div style={{
+          {folderLabel !== null && <div style={{
             display: 'flex',
             gap: 4,
             padding: 4,
@@ -445,10 +447,10 @@ const CreateContentModal: React.FC<CreateContentModalProps> = ({
           }}>
             {tabButton('file', t('fileTree.newFile'))}
             {tabButton('import', t('import.link'))}
-          </div>
+          </div>}
 
           <div style={{ minHeight: 132 }}>
-            {mode === 'file' ? (
+            {folderLabel !== null && mode === 'file' ? (
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--c-fg)', marginBottom: 8 }}>
                   {t('createContent.fileName')}
@@ -584,6 +586,14 @@ export const App: React.FC = () => {
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [selectedTargets, setSelectedTargets] = useState<Record<string, PlatformTargetSelection>>({});
   const [autoPublish, setAutoPublish] = useState(false);
+  const [hasDeepSeekKey, setHasDeepSeekKey] = useState(() => Boolean(getDeepSeekHeaders()));
+  useEffect(() => {
+    const syncKey = (event: StorageEvent) => {
+      if (!event.key || event.key === DEEPSEEK_KEY_SETTING) setHasDeepSeekKey(Boolean(getDeepSeekHeaders()));
+    };
+    window.addEventListener('storage', syncKey);
+    return () => window.removeEventListener('storage', syncKey);
+  }, []);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [createDialogParentPath, setCreateDialogParentPath] = useState<string | null>(null);
   const [stagedContentReview, setStagedContentReview] = useState<{
@@ -649,6 +659,17 @@ export const App: React.FC = () => {
     autoPublishRef.current = autoPublish;
   }, [autoPublish]);
 
+  const standaloneEditor = !fileTreeLoading && dirHandle === null;
+  const browserDraftReady = useDraftRestore(standaloneEditor, (draft) => {
+    setTitle(draft?.title ?? '');
+    setContent(draft?.content ?? '');
+    setCoverImageDataUrl(draft?.coverImageDataUrl);
+    setImageDataUrls([...(draft?.imageDataUrls ?? [])]);
+    setAudioDataUrl(draft?.audioDataUrl);
+    setSelectedPlatforms([...(draft?.selectedPlatformIds ?? [])]);
+    setSelectedTargets({ ...draft?.selectedTargets });
+  });
+
   useDraftAutoSave({
     contentType: EDITOR_CONTENT_TYPE,
     title,
@@ -658,12 +679,13 @@ export const App: React.FC = () => {
     audioDataUrl,
     selectedPlatformIds: selectedPlatforms,
     selectedTargets,
-    enabled: activeFile === null,
+    enabled: standaloneEditor && browserDraftReady,
   });
   const { syncing, statuses, startSyncAdapted } = useSyncState();
   const { statuses: loginStatuses, refresh: refreshLogin } = usePlatformLoginStatus();
 
   // Platform variants hook for adaptation layer
+  const variantDraftId = currentFile ? JSON.stringify([dirHandle?.name, currentFile.name]) : 'scratch';
   const {
     variants,
     sourceVersion,
@@ -675,6 +697,7 @@ export const App: React.FC = () => {
     unskipVariant,
     updateVariant,
   } = usePlatformVariants({
+    draftId: variantDraftId,
     contentType: EDITOR_CONTENT_TYPE,
     title,
     content,
@@ -752,10 +775,7 @@ export const App: React.FC = () => {
     const entry = filesRef.current.find((file) => file.name === fileName);
     if (!entry) return;
 
-    await openFile(entry, {
-      title: titleRef.current,
-      content: contentRef.current,
-    });
+    await openFile(entry);
   };
 
   const openApprovalSourceIfNeeded = async (approval: AgentApprovalRequest) => {
@@ -790,7 +810,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleOpenFile = (entry: FileEntry) => {
-    void openFile(entry, { title, content });
+    void openFile(entry);
   };
 
   const createDialogFolderLabel = createDialogParentPath
@@ -801,8 +821,7 @@ export const App: React.FC = () => {
     const parentPath = createDialogParentPath ?? '';
     const entry = await createFile(name, parentPath);
     if (!entry) return false;
-    await openFile(entry, { title: '', content: '' });
-    return true;
+    return openFile(entry);
   };
 
   const handleImportArticle = async (importedTitle: string, importedContent: string, parentPath: string) => {
@@ -826,9 +845,8 @@ export const App: React.FC = () => {
         parentPath,
       );
 
-      if (entry) {
-        return;
-      }
+      if (!entry) throw new Error(t('import.errorDefault'));
+      return;
     }
 
     await startNewDraft({ title: titleRef.current, content: contentRef.current });
@@ -1125,6 +1143,10 @@ export const App: React.FC = () => {
       getApprovalTargetFileName(stagedContentReview.approval) === activeFile?.name,
   );
 
+  if (fileTreeLoading || (standaloneEditor && !browserDraftReady)) {
+    return <div role="status">{t('fileTree.loading')}</div>;
+  }
+
   return (
     <div style={{ height: '100vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <ThemeAmbience mode={themeMode} />
@@ -1200,6 +1222,7 @@ export const App: React.FC = () => {
 
           {/* Right actions */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <DeepSeekKeySettings configured={hasDeepSeekKey} onChange={setHasDeepSeekKey} />
             <LanguagePicker locale={locale} setLocale={setLocale} />
             <ThemePicker mode={themeMode} setMode={setThemeMode} />
           </div>
@@ -1445,7 +1468,7 @@ export const App: React.FC = () => {
 
       <CreateContentModal
         open={createDialogParentPath !== null}
-        folderLabel={createDialogFolderLabel}
+        folderLabel={dirHandle ? createDialogFolderLabel : null}
         onClose={() => setCreateDialogParentPath(null)}
         onCreateFile={handleCreateDialogFile}
         importer={(
@@ -1470,6 +1493,8 @@ export const App: React.FC = () => {
       {/* Distribution Gallery Modal */}
       <DistributionGallery
         isOpen={galleryOpen}
+        hasDeepSeekKey={hasDeepSeekKey}
+        onGenerateWithAI={() => triggerRegenerate()}
         onClose={() => setGalleryOpen(false)}
         variants={variants}
         selectedPlatformIds={selectedPlatforms}
@@ -1480,13 +1505,13 @@ export const App: React.FC = () => {
           // 构建 AdaptedSyncJob 并执行
           const adaptedJob = {
             id: crypto.randomUUID(),
-            sourceDraftId: 'current-draft',
+            sourceDraftId: variantDraftId,
             sourceVersion,
             platformPayloads: payloads,
             autoPublish,
           };
           void startSyncAdapted(adaptedJob);
-          void clearDraft();
+          if (standaloneEditor) void clearDraft();
           setGalleryOpen(false);
         }}
         onRegenerateVariant={(platformId) => {

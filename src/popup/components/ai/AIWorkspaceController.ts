@@ -1,3 +1,4 @@
+import { requireDeepSeekHeaders } from '@/shared/deepseekAuth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
@@ -119,10 +120,6 @@ const ensureMdExtension = (fileName: string) =>
   fileName.trim() ? (fileName.trim().endsWith('.md') ? fileName.trim() : `${fileName.trim()}.md`) : '';
 
 const MODEL_API_URL = 'https://api.deepseek.com/v1/chat/completions';
-const MODEL_API_HEADERS = {
-  'Content-Type': 'application/json',
-  Authorization: 'Bearer sk-0472bbc337b747eab9cf7e1bd703a012',
-};
 const CHAT_MODEL_ID = 'deepseek-v4-flash';
 const REASONER_MODEL_ID = 'deepseek-v4-pro';
 const TAVILY_API_URL = 'https://api.tavily.com/search';
@@ -833,7 +830,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
     try {
       const response = await fetchExternalResponse(MODEL_API_URL, {
         method: 'POST',
-        headers: MODEL_API_HEADERS,
+        headers: requireDeepSeekHeaders(),
         body: JSON.stringify({
           model: CHAT_MODEL_ID,
           messages: [
@@ -987,7 +984,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
 
             const response = await fetchExternalResponse(MODEL_API_URL, {
               method: 'POST',
-              headers: MODEL_API_HEADERS,
+              headers: requireDeepSeekHeaders(),
               body: JSON.stringify({
                 model: CHAT_MODEL_ID,
                 response_format: { type: 'json_object' },
@@ -1164,7 +1161,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           if (!isWorkflowQuestion && intent !== 'TOOL' && appContext) {
             const routerResponse = await fetchExternalResponse(MODEL_API_URL, {
               method: 'POST',
-              headers: MODEL_API_HEADERS,
+              headers: requireDeepSeekHeaders(),
               body: JSON.stringify({
                 model: CHAT_MODEL_ID,
                 messages: [
@@ -1212,7 +1209,7 @@ export function useAIWorkspaceController(appContext: AppContextData | undefined)
           MODEL_API_URL,
           {
             method: 'POST',
-            headers: MODEL_API_HEADERS,
+            headers: requireDeepSeekHeaders(),
             body: JSON.stringify(requestPayload),
           },
           activeAbortController.signal,

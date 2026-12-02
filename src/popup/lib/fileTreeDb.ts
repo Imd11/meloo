@@ -30,6 +30,7 @@ export async function saveDirectoryHandle(h: FileSystemDirectoryHandle): Promise
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).put(h, KEY);
+    tx.objectStore(STORE).delete(LAST_ACTIVE_FILE_PATH_KEY);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

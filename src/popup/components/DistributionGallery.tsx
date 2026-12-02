@@ -1,11 +1,14 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import type { PlatformVariant, PlatformVariantStatus, PlatformPublishPayload } from '@/shared/adaptationTypes';
 import type { ContentType } from '@/shared/types';
+import { allPlatformConfigs } from '@/platforms/configs';
 import { PlatformVariantTile } from './PlatformVariantTile';
 import { PlatformVariantDetail } from './PlatformVariantDetail';
 
 interface DistributionGalleryProps {
   isOpen: boolean;
+  hasDeepSeekKey: boolean;
+  onGenerateWithAI: () => void;
   onClose: () => void;
   variants: Map<string, PlatformVariant>;
   selectedPlatformIds: readonly string[];
@@ -27,6 +30,8 @@ const STATUS_PRIORITY: PlatformVariantStatus[] = [
 
 export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
   isOpen,
+  hasDeepSeekKey,
+  onGenerateWithAI,
   onClose,
   variants,
   selectedPlatformIds,
@@ -112,13 +117,13 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
     const counts = { total: selectedPlatformIds.length, ready: 0, warning: 0, blocked: 0, skipped: 0, pending: 0 };
     for (const platformId of selectedPlatformIds) {
       const variant = variants.get(platformId);
-      if (!variant) {
+      if (!variant || variant.status === 'generating') {
         counts.pending++;
         continue;
       }
       if (variant.status === 'ready' || variant.status === 'edited' || variant.status === 'locked') counts.ready++;
       if (variant.status === 'warning') counts.warning++;
-      if (variant.status === 'blocked') counts.blocked++;
+      if (variant.status === 'blocked' || variant.status === 'stale') counts.blocked++;
       if (variant.status === 'skipped') counts.skipped++;
     }
     return counts;
@@ -126,19 +131,23 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
 
   // 检查是否可以直接分发
   const canConfirm = stats.blocked === 0 &&
-    stats.pending === 0 &&
-    !sortedPlatformIds.some((platformId) => variants.get(platformId)?.status === 'generating');
+    stats.pending === 0 && stats.total > stats.skipped;
+  const canGenerate = hasDeepSeekKey && Array.from(variants.values()).some(variant =>
+    !variant.lockedAt && variant.status !== 'skipped' && variant.status !== 'generating');
 
   // 构建 payloads 并确认分发
   const handleConfirm = () => {
+    if (!canConfirm) return;
     const payloads: PlatformPublishPayload[] = [];
     for (const platformId of selectedPlatformIds) {
       const variant = variants.get(platformId);
       if (!variant) continue;
       if (variant.status === 'skipped') continue;
+      const platform = allPlatformConfigs.find(config => config.id === platformId);
+      if (!platform?.contentTypes.length) return;
       payloads.push({
         platformId,
-        contentType,
+        contentType: platform.contentTypes.includes(contentType) ? contentType : platform.contentTypes[0],
         title: variant.title,
         summary: variant.summary,
         body: variant.body,
@@ -200,8 +209,18 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
             确认分发
           </h2>
           <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--c-fg-muted)' }}>
-            以下版本已根据平台特性自动生成
+            默认在本机生成平台版本。使用 DeepSeek 时，草稿标题和正文会发送给 DeepSeek。
+            {!hasDeepSeekKey && ' 如需使用，请先在设置中填写自己的 DeepSeek API Key。'}
           </p>
+
+          <button
+            type="button"
+            onClick={onGenerateWithAI}
+            disabled={!canGenerate}
+            style={{ marginTop: 10, padding: '6px 12px' }}
+          >
+            用 DeepSeek 生成所选平台版本
+          </button>
 
           {/* 统计栏 */}
           <div style={{
@@ -280,6 +299,7 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
             <div style={{ width: 400, flexShrink: 0 }}>
               <PlatformVariantDetail
                 variant={selectedVariant}
+                hasDeepSeekKey={hasDeepSeekKey}
                 onRegenerate={() => onRegenerateVariant(selectedPlatformId)}
                 onSkip={() => onSkipVariant(selectedPlatformId)}
                 onUnskip={() => onUnskipVariant(selectedPlatformId)}
@@ -307,22 +327,6 @@ export const DistributionGallery: React.FC<DistributionGalleryProps> = ({
                 <div style={{ fontSize: 12, color: 'var(--c-fg-muted)', lineHeight: 1.6 }}>
                   这个平台的内容还在生成。你可以先停留在这里，生成完成后会自动显示最终版本。
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onRegenerateVariant(selectedPendingPlatformId)}
-                  style={{
-                    marginTop: 16,
-                    padding: '8px 14px',
-                    borderRadius: 8,
-                    border: '1px solid var(--c-border)',
-                    background: 'var(--c-surface)',
-                    color: 'var(--c-fg)',
-                    cursor: 'pointer',
-                    fontSize: 12,
-                  }}
-                >
-                  重新准备
-                </button>
               </div>
             </div>
           )}

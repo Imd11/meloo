@@ -5,6 +5,7 @@ import { allPlatformConfigs } from '@/platforms/configs';
 
 interface PlatformVariantDetailProps {
   variant: PlatformVariant;
+  hasDeepSeekKey: boolean;
   onRegenerate: () => void;
   onSkip: () => void;
   onUnskip: () => void;
@@ -15,6 +16,7 @@ interface PlatformVariantDetailProps {
 
 export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
   variant,
+  hasDeepSeekKey,
   onRegenerate,
   onSkip,
   onUnskip,
@@ -26,7 +28,10 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
   const platformName = platformConfig?.name ?? variant.platformId;
 
   const isSkipped = variant.status === 'skipped';
-  const isLocked = variant.status === 'locked';
+  const isLocked = Boolean(variant.lockedAt);
+  const canEdit = !isSkipped && !isLocked && variant.status !== 'generating';
+  const canLock = canEdit && variant.status !== 'blocked';
+  const canRegenerate = hasDeepSeekKey && !isSkipped && !isLocked && variant.status !== 'generating';
   const titleRequired = variant.issues.some((issue) => issue.code === 'title_missing');
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(variant.title ?? '');
@@ -333,8 +338,8 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
         <div style={{ display: 'flex', gap: 8 }}>
           <button
             onClick={onRegenerate}
-            disabled={isSkipped}
-            title={isSkipped ? '当前平台已跳过，不能重新生成。先取消跳过后再重新生成。' : '基于当前母稿重新生成这个平台的版本。'}
+            disabled={!canRegenerate}
+            title="将当前草稿标题和正文发送给 DeepSeek，生成此平台的版本。"
             style={{
               flex: 1,
               padding: '10px 0',
@@ -343,17 +348,17 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
               border: '1px solid var(--c-border)',
               background: 'var(--c-surface)',
               color: 'var(--c-fg)',
-              cursor: isSkipped ? 'not-allowed' : 'pointer',
-              opacity: isSkipped ? 0.5 : 1,
+              cursor: !canRegenerate ? 'not-allowed' : 'pointer',
+              opacity: !canRegenerate ? 0.5 : 1,
               transition: 'background .12s, border-color .12s, color .12s',
             }}
             onMouseEnter={(event) => {
-              if (isSkipped) return;
+              if (!canRegenerate) return;
               applySurfaceHover(event.currentTarget);
             }}
             onMouseLeave={(event) => resetSurfaceHover(event.currentTarget)}
           >
-            重新生成
+            用 DeepSeek 重新生成
           </button>
 
           {isSkipped ? (
@@ -423,7 +428,7 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
           ) : (
             <button
               onClick={onLock}
-              disabled={isSkipped}
+              disabled={!canLock}
               title={isSkipped ? '当前平台已跳过，不能锁定版本。' : '锁定当前平台版本。后续母稿变化时，不自动覆盖这一版。'}
               style={{
                 flex: 1,
@@ -433,12 +438,12 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 border: '1px solid var(--c-border)',
                 background: 'var(--c-surface)',
                 color: 'var(--c-fg)',
-                cursor: isSkipped ? 'not-allowed' : 'pointer',
-                opacity: isSkipped ? 0.5 : 1,
+                cursor: !canLock ? 'not-allowed' : 'pointer',
+                opacity: !canLock ? 0.5 : 1,
                 transition: 'background .12s, border-color .12s, color .12s',
               }}
               onMouseEnter={(event) => {
-                if (isSkipped) return;
+                if (!canLock) return;
                 applySurfaceHover(event.currentTarget);
               }}
               onMouseLeave={(event) => resetSurfaceHover(event.currentTarget)}
@@ -450,7 +455,7 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
           {isEditing ? (
             <button
               onClick={handleSaveEdit}
-              disabled={isSkipped}
+              disabled={!canEdit}
               style={{
                 flex: 1,
                 padding: '10px 0',
@@ -459,12 +464,12 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 border: 'none',
                 background: 'var(--c-fg)',
                 color: 'var(--c-surface)',
-                cursor: isSkipped ? 'not-allowed' : 'pointer',
-                opacity: isSkipped ? 0.5 : 1,
+                cursor: !canEdit ? 'not-allowed' : 'pointer',
+                opacity: !canEdit ? 0.5 : 1,
                 transition: 'opacity .12s, transform .12s',
               }}
               onMouseEnter={(event) => {
-                if (isSkipped) return;
+                if (!canEdit) return;
                 applyPrimaryHover(event.currentTarget);
               }}
               onMouseLeave={(event) => resetPrimaryHover(event.currentTarget)}
@@ -474,7 +479,7 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
           ) : (
             <button
               onClick={() => setIsEditing(true)}
-              disabled={isSkipped}
+              disabled={!canEdit}
               title={isSkipped ? '当前平台已跳过，不能编辑版本。' : '手动修改这个平台的标题、正文、标签或 CTA。'}
               style={{
                 flex: 1,
@@ -484,12 +489,12 @@ export const PlatformVariantDetail: React.FC<PlatformVariantDetailProps> = ({
                 border: 'none',
                 background: 'var(--c-fg)',
                 color: 'var(--c-surface)',
-                cursor: isSkipped ? 'not-allowed' : 'pointer',
-                opacity: isSkipped ? 0.5 : 1,
+                cursor: !canEdit ? 'not-allowed' : 'pointer',
+                opacity: !canEdit ? 0.5 : 1,
                 transition: 'opacity .12s, transform .12s',
               }}
               onMouseEnter={(event) => {
-                if (isSkipped) return;
+                if (!canEdit) return;
                 applyPrimaryHover(event.currentTarget);
               }}
               onMouseLeave={(event) => resetPrimaryHover(event.currentTarget)}

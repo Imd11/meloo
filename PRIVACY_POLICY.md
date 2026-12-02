@@ -1,6 +1,6 @@
 # Meloo Privacy Policy
 
-Last updated: March 21, 2026
+Last updated: December 2, 2026
 
 ## Overview
 
@@ -55,6 +55,7 @@ Data is sent only when required to provide the extension's core functionality, i
 
 - requests to supported platform domains in order to fetch profile information, fetch available publishing targets, import content, or complete user-requested publishing actions
 - requests to third-party image proxy services when needed to fetch or normalize remote images for the extension workflow
+- optional requests to DeepSeek when you click AI generation or send an AI chat message. Generating a platform version sends the draft title and text, target platform instructions, image count and cover presence. AI chat sends the conversation and the workspace context used to answer it. These requests use your own DeepSeek API key.
 
 At the time of writing, the project includes image proxy behavior through `images.weserv.nl` for certain remote image handling flows.
 
@@ -90,6 +91,8 @@ Users control when Meloo is used. Users can:
 - choose whether to import a page
 - choose which platforms to connect and publish to
 - choose whether to use fill-only mode or auto-publish mode
+- use local platform adaptation while editing, or explicitly generate versions with DeepSeek
+- add, replace or remove a DeepSeek API key in the extension. The key is stored locally in your browser profile and is sent to DeepSeek for authentication when you use its features.
 - remove the extension at any time
 - clear extension-local data by removing the extension or clearing extension storage
 

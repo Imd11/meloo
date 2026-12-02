@@ -36,6 +36,7 @@ async function fetchExternalResource(
     method?: string;
     headers?: Record<string, string>;
     body?: string;
+    timeoutMs?: number;
   }
 ) {
   try {
@@ -43,6 +44,7 @@ async function fetchExternalResource(
       method: init?.method ?? 'GET',
       headers: init?.headers,
       body: init?.body,
+      signal: init?.timeoutMs ? AbortSignal.timeout(init.timeoutMs) : undefined,
       credentials: 'omit',
     });
 

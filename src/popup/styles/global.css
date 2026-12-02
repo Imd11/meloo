@@ -292,3 +292,36 @@ html, body {
   background: color-mix(in srgb, var(--c-border) 88%, transparent);
   opacity: 1;
 }
+.deepseek-settings-button, .deepseek-actions button {
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.deepseek-settings {
+  margin: auto;
+  width: min(380px, 90vw);
+  padding: 20px;
+  border: 1px solid var(--c-border);
+  border-radius: 12px;
+  color: var(--c-fg);
+  background: var(--c-panel);
+}
+.deepseek-settings::backdrop { background: rgb(0 0 0 / 45%); }
+.deepseek-settings label { font-weight: 600; }
+.deepseek-settings p { margin: 8px 0 16px; font-size: 13px; color: var(--c-fg-muted); }
+.deepseek-settings input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  background: var(--c-surface);
+  color: var(--c-fg);
+}
+.deepseek-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.deepseek-actions button:disabled { opacity: .45; cursor: default; }
